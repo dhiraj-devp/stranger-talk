@@ -302,13 +302,32 @@ class StabilizationTest extends TestCase
         $questions = array_merge(...array_values(ConversationPrompts::questions()));
         $this->assertSame([], array_values(array_intersect($starters, $questions)));
 
-        // Footer links all 4 previously orphaned pages + /help.
+        // Footer links /free-video-chat, /would-you-rather, /random-topic-generator, and /help (not 301-consolidated URLs).
         $this->get('/')->assertOk()
             ->assertSee('href="/free-video-chat"', false)
-            ->assertSee('href="/talk-to-girls-online"', false)
             ->assertSee('href="'.route('tools.rather').'"', false)
             ->assertSee('href="'.route('tools.topics').'"', false)
-            ->assertSee('href="/help"', false);
+            ->assertSee('href="/help"', false)
+            ->assertDontSee('href="/talk-to-girls-online"', false)
+            ->assertDontSee('href="/one-to-one-video-chat"', false)
+            ->assertDontSee('href="/video-chat-with-strangers"', false)
+            ->assertDontSee('href="/make-friends-online"', false);
+
+        // /blog lists posts only (not landing pages).
+        $this->get('/blog')->assertOk()
+            ->assertSee('How random video chat works')
+            ->assertDontSee('Koko Meet Features');
+
+        // Interactive tools expanded to meaningful unique depth.
+        $rather = array_merge(...array_values(ConversationPrompts::rather()));
+        $topics = array_merge(...array_values(ConversationPrompts::topics()));
+        $this->assertGreaterThanOrEqual(36, count($rather));
+        $this->assertGreaterThanOrEqual(48, count($topics));
+
+        // Legal pages have semantic H2 subheadings.
+        $this->get('/privacy')->assertOk()->assertSee('<h2>', false);
+        $this->get('/terms')->assertOk()->assertSee('<h2>', false);
+        $this->get('/guidelines')->assertOk()->assertSee('<h2>', false);
 
         // Pagination fixes: ?page=1 -> 301, ?page=999 -> 404.
         $this->get('/blog?page=1')->assertStatus(301)->assertRedirect('/blog');

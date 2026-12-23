@@ -23,8 +23,7 @@ class SeoHealthCheck
 
         foreach ([
             '/', '/privacy', '/terms', '/guidelines', '/blog', '/guides', '/about', '/safety', '/contact',
-            '/random-video-chat', '/random-video-chat-india', '/video-chat-with-strangers', '/one-to-one-video-chat',
-            '/talk-to-strangers', '/talk-to-girls-online', '/meet-new-people-online', '/make-friends-online',
+            '/random-video-chat', '/talk-to-strangers', '/meet-new-people-online',
             '/free-video-chat', '/omegle-alternative', '/ometv-alternative', '/features', '/help',
             '/conversation-starters', '/random-question-generator', '/would-you-rather', '/random-topic-generator',
         ] as $path) {
@@ -33,7 +32,7 @@ class SeoHealthCheck
                 $findings[] = $this->issue('error', $path, 'The page did not render.', 'Publish the page and confirm the route returns HTML.');
                 continue;
             }
-            if (substr_count(strtolower($html), '<h1') !== 1) {
+            if (preg_match_all('/<h1[\s>]/i', $html) !== 1) {
                 $findings[] = $this->issue('error', $path, 'The page does not have exactly one H1.', 'Keep a single H1 that matches the page intent.');
             }
             if (! preg_match('/name="description" content="[^"]+"/i', $html)) {
@@ -42,7 +41,7 @@ class SeoHealthCheck
             if (! str_contains($html, 'rel="canonical"') || ($host !== '' && ! str_contains($html, $host))) {
                 $findings[] = $this->issue('error', $path, 'The canonical URL is missing the configured host.', 'Set the canonical base to the public https origin.');
             }
-            if (str_contains($html, 'noindex')) {
+            if (preg_match('/<meta[^>]+name="robots"[^>]+content="[^"]*noindex/i', $html)) {
                 $findings[] = $this->issue('error', $path, 'A public page contains noindex.', 'Leave indexing on for this URL.');
             }
         }
@@ -64,9 +63,9 @@ class SeoHealthCheck
                         $findings[] = $this->issue('error', '/sitemap.xml', 'A sitemap URL is not absolute: '.$loc, 'Emit absolute URLs from the canonical base.');
                     }
                 }
-                foreach (['/video', '/admin', '/login', '/home'] as $private) {
-                    if (preg_match('#<loc>[^<]*'.preg_quote($private, '#').'</loc>#', $xml)) {
-                        $findings[] = $this->issue('error', '/sitemap.xml', $private.' appears in the sitemap.', 'Keep private and account URLs out of the sitemap.');
+                foreach (['/video', '/admin', '/login', '/home', '/random-video-chat-india', '/one-to-one-video-chat', '/video-chat-with-strangers', '/make-friends-online', '/talk-to-girls-online'] as $excluded) {
+                    if (preg_match('#<loc>[^<]*'.preg_quote($excluded, '#').'</loc>#', $xml)) {
+                        $findings[] = $this->issue('error', '/sitemap.xml', $excluded.' appears in the sitemap.', 'Keep private and redirected URLs out of the sitemap.');
                     }
                 }
             }

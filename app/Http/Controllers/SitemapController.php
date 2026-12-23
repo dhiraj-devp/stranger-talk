@@ -28,7 +28,15 @@ class SitemapController extends Controller
         if (! $site->robots_disallow_all) {
             try {
                 $baseHost = parse_url($site->absolute('/'), PHP_URL_HOST);
-                $redirected = SeoRedirect::map()->keys()->all();
+                $consolidated = [
+                    '/community-guidelines',
+                    '/random-video-chat-india',
+                    '/one-to-one-video-chat',
+                    '/video-chat-with-strangers',
+                    '/make-friends-online',
+                    '/talk-to-girls-online',
+                ];
+                $redirected = array_merge($consolidated, SeoRedirect::map()->keys()->all());
 
                 Content::query()->public()
                     ->where('robots_index', true)

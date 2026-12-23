@@ -111,18 +111,17 @@
         <nav class="section link-row" aria-label="More about Koko Meet">
             <a href="/random-video-chat">Random video chat</a>
             <a href="/free-video-chat">Free video chat</a>
-            <a href="/random-video-chat-india">Random video chat in India</a>
-            <a href="/one-to-one-video-chat">One-to-one video chat</a>
-            <a href="/video-chat-with-strangers">Video chat with strangers</a>
             <a href="/talk-to-strangers">Talk to strangers</a>
             <a href="/meet-new-people-online">Meet new people</a>
-            <a href="/make-friends-online">Make friends online</a>
             <a href="/omegle-alternative">Omegle alternative</a>
             <a href="/ometv-alternative">OmeTV alternative</a>
+            <a href="/features">Features</a>
             <a href="{{ route('tools.starters') }}">Conversation starters</a>
+            <a href="{{ route('tools.questions') }}">Random questions</a>
             <a href="/help">Camera &amp; mic help</a>
             <a href="/safety">Safety</a>
             <a href="{{ route('blog') }}">Blog</a>
+            <a href="{{ route('guides') }}">Guides</a>
         </nav>
 
         <section class="final">

@@ -9,10 +9,10 @@
             <p>Product</p>
             <a href="/random-video-chat">Random Video Chat</a>
             <a href="/free-video-chat">Free Video Chat</a>
-            <a href="/one-to-one-video-chat">One-to-One Video Chat</a>
             <a href="/talk-to-strangers">Talk to Strangers</a>
-            <a href="/talk-to-girls-online">Talk to Girls Online</a>
             <a href="/meet-new-people-online">Meet New People</a>
+            <a href="/omegle-alternative">Omegle Alternative</a>
+            <a href="/ometv-alternative">OmeTV Alternative</a>
             <a href="/features">Features</a>
         </nav>
         <nav aria-label="Explore">

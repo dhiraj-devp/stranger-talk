@@ -14,7 +14,7 @@ class ContentController extends Controller
 
     public function blog(Request $request): View|RedirectResponse
     {
-        return $this->collection($request, ['post', 'page'], 'Blog', 'Notes on how Koko Meet works, plus the public pages for random video chat in India.', '/blog');
+        return $this->collection($request, 'post', 'Blog', 'Practical notes on how Koko Meet works, staying safe on video chat, and getting better conversations.', '/blog');
     }
 
     public function guides(Request $request): View|RedirectResponse
@@ -52,7 +52,7 @@ class ContentController extends Controller
         if ((string) $request->query('page') === '1') {
             return redirect($path, 301);
         }
-        $perPage = $path === '/blog' ? 30 : 10;
+        $perPage = 10;
         $items = Content::query()->public()->whereIn('type', (array) $type)->latest('published_at')->paginate($perPage)->withQueryString();
         $page = max(1, (int) $request->query('page', 1));
         if ($page > 1 && $page > $items->lastPage()) {

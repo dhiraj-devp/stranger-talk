@@ -56,8 +56,8 @@ class ToolController extends Controller
             'Use these as icebreakers in a conversation. Koko Meet does not include this as a game inside the call. Keep the questions light, and leave any conversation that stops being comfortable.',
             ConversationPrompts::payload(ConversationPrompts::rather()),
             'Another question',
-            '/one-to-one-video-chat',
-            'One-to-One Video Chat'
+            '/random-video-chat',
+            'Random Video Chat'
         );
     }
 

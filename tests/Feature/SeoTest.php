@@ -37,8 +37,11 @@ class SeoTest extends TestCase
         $this->get('/guides/random-video-chat')->assertRedirect('/guides/what-to-expect')->assertStatus(301);
         $this->get('/guides/what-to-expect')->assertOk()->assertSee('Article', false);
         $this->get('/random-video-chat')->assertOk()->assertSee('<h1>Random Video Chat Online in India</h1>', false)->assertSee('index,follow', false)->assertSee('href="/safety"', false);
-        $this->get('/random-video-chat-india')->assertOk()->assertSee('does not currently guarantee state-', false);
-        $this->get('/talk-to-girls-online')->assertOk()->assertSee('no guarantee that a match will be female', false);
+        $this->get('/random-video-chat-india')->assertRedirect('/')->assertStatus(301);
+        $this->get('/one-to-one-video-chat')->assertRedirect('/random-video-chat')->assertStatus(301);
+        $this->get('/video-chat-with-strangers')->assertRedirect('/talk-to-strangers')->assertStatus(301);
+        $this->get('/make-friends-online')->assertRedirect('/meet-new-people-online')->assertStatus(301);
+        $this->get('/talk-to-girls-online')->assertRedirect('/random-video-chat')->assertStatus(301);
         $this->get('/talk-to-strangers')->assertOk()->assertSee('<h1>Talk to Strangers Online Through Video Chat</h1>', false)->assertSee('index,follow', false);
         $this->get('/omegle-alternative')->assertOk()->assertSee('<h1>Looking for an Omegle Alternative in India?</h1>', false)->assertSee('index,follow', false);
         $this->get('/features')->assertOk()->assertSee('<h1>Koko Meet Features — Random Video and Text Chat</h1>', false)->assertSee('index,follow', false);
@@ -57,8 +60,13 @@ class SeoTest extends TestCase
             ->assertSee(url('/contact'), false)
             ->assertSee(url('/random-video-chat'), false)
             ->assertSee(url('/omegle-alternative'), false)
-            ->assertSee(url('/random-video-chat-india'), false)
+            ->assertSee(url('/help'), false)
             ->assertSee(url('/conversation-starters'), false)
+            ->assertDontSee(url('/random-video-chat-india').'</loc>', false)
+            ->assertDontSee(url('/one-to-one-video-chat').'</loc>', false)
+            ->assertDontSee(url('/video-chat-with-strangers').'</loc>', false)
+            ->assertDontSee(url('/make-friends-online').'</loc>', false)
+            ->assertDontSee(url('/talk-to-girls-online').'</loc>', false)
             ->assertDontSee(url('/blog/what-is-random-video-chat'), false)
             ->assertDontSee(url('/admin').'</loc>', false)
             ->assertDontSee(url('/login').'</loc>', false)
