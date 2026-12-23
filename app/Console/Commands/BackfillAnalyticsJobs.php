@@ -226,7 +226,11 @@ class BackfillAnalyticsJobs extends Command
             return null;
         }
 
-        $name = mb_substr($job->name, 0, 40);
+        if (! isset($job->name) || ! is_string($job->name)) {
+            return null;
+        }
+
+        $name = mb_substr(trim($job->name), 0, 40);
 
         if ($name === '') {
             return null;
@@ -236,7 +240,7 @@ class BackfillAnalyticsJobs extends Command
             ? (int) $row->created_at
             : 0;
 
-        // Older serialized jobs may not contain these typed properties.
+        // Older serialized jobs may omit any of these typed properties.
         $occurredAt = isset($job->occurredAt)
             ? $job->occurredAt
             : null;
@@ -253,18 +257,27 @@ class BackfillAnalyticsJobs extends Command
             ? $job->idempotencyKey
             : null;
 
-        $key = $idempotencyKey
+        $key = (is_string($idempotencyKey) && $idempotencyKey !== '')
             ? mb_substr($idempotencyKey, 0, 64)
             : 'job:'.$row->id;
 
+        $userId = isset($job->userId) && is_numeric($job->userId)
+            ? (int) $job->userId
+            : null;
+
+        $meta = isset($job->meta) && is_array($job->meta)
+            ? $job->meta
+            : [];
+
+        $encodedMeta = $meta === [] ? null : json_encode($meta);
+        if ($encodedMeta === false) {
+            $encodedMeta = null;
+        }
+
         return [
-            'user_id' => $job->userId !== null
-                ? (int) $job->userId
-                : null,
+            'user_id' => $userId,
             'name' => $name,
-            'meta' => $job->meta === []
-                ? null
-                : json_encode($job->meta),
+            'meta' => $encodedMeta,
             'idempotency_key' => $key,
             'created_at' => $createdAt,
         ];

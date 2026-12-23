@@ -23,18 +23,32 @@ class RecordAnalytics implements ShouldQueue
 
     public function handle(): void
     {
+        if (! isset($this->name) || ! is_string($this->name)) {
+            return;
+        }
+
+        $name = mb_substr(trim($this->name), 0, 40);
+        if ($name === '') {
+            return;
+        }
+
         $jobId = $this->resolveQueueJobId();
         $rawKey = isset($this->idempotencyKey) ? $this->idempotencyKey : null;
         $idempotencyKey = (is_string($rawKey) && $rawKey !== '')
             ? mb_substr($rawKey, 0, 64)
             : ($jobId !== null ? 'job:'.$jobId : null);
 
+        $userId = isset($this->userId) && is_numeric($this->userId) ? (int) $this->userId : null;
         $meta = isset($this->meta) && is_array($this->meta) ? $this->meta : [];
+        $encodedMeta = $meta === [] ? null : json_encode($meta);
+        if ($encodedMeta === false) {
+            $encodedMeta = null;
+        }
         $timestamp = $this->resolveTimestamp($jobId);
         $row = [
-            'user_id' => $this->userId,
-            'name' => mb_substr($this->name, 0, 40),
-            'meta' => $meta === [] ? null : json_encode($meta),
+            'user_id' => $userId,
+            'name' => $name,
+            'meta' => $encodedMeta,
             'idempotency_key' => $idempotencyKey,
             'created_at' => $timestamp,
         ];
@@ -48,7 +62,7 @@ class RecordAnalytics implements ShouldQueue
         AnalyticsEvent::query()->create([
             'user_id' => $row['user_id'],
             'name' => $row['name'],
-            'meta' => $meta === [] ? null : $meta,
+            'meta' => $encodedMeta === null ? null : $meta,
             'idempotency_key' => null,
             'created_at' => $timestamp,
         ]);

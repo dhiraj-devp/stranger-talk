@@ -694,4 +694,69 @@ class StabilizationTest extends TestCase
         $this->assertSame('2026-10-02 07:45:00', $event2->created_at->utc()->format('Y-m-d H:i:s'));
         $this->assertSame(2, AnalyticsEvent::query()->count());
     }
+
+    public function test_legacy_serialized_job_missing_meta_userid_and_name_is_handled_safely(): void
+    {
+        $ts = Carbon::parse('2026-09-28 11:10:00', 'UTC');
+
+        // 1. Missing $meta, $occurredAt, $idempotencyKey, AND $userId (only $name present).
+        $minimalValid = 'O:24:"App\\Jobs\\RecordAnalytics":1:{'
+            .'s:4:"name";s:5:"login";'
+            .'}';
+        $validJobId = DB::table('jobs')->insertGetId([
+            'queue' => 'default',
+            'payload' => json_encode([
+                'displayName' => RecordAnalytics::class,
+                'job' => 'Illuminate\\Queue\\CallQueuedHandler@call',
+                'data' => ['commandName' => RecordAnalytics::class, 'command' => $minimalValid],
+            ]),
+            'attempts' => 0,
+            'reserved_at' => null,
+            'available_at' => $ts->getTimestamp(),
+            'created_at' => $ts->getTimestamp(),
+        ]);
+
+        // 2. Missing $name completely — must be counted as malformed, never crash.
+        $missingName = 'O:24:"App\\Jobs\\RecordAnalytics":0:{}';
+        DB::table('jobs')->insert([
+            'queue' => 'default',
+            'payload' => json_encode([
+                'displayName' => RecordAnalytics::class,
+                'job' => 'Illuminate\\Queue\\CallQueuedHandler@call',
+                'data' => ['commandName' => RecordAnalytics::class, 'command' => $missingName],
+            ]),
+            'attempts' => 0,
+            'reserved_at' => null,
+            'available_at' => $ts->getTimestamp(),
+            'created_at' => $ts->getTimestamp(),
+        ]);
+
+        // Dry run must NOT crash and must report 1 eligible + 1 malformed.
+        $this->artisan('analytics:backfill-jobs --dry-run')
+            ->expectsOutputToContain('Malformed payloads')
+            ->assertFailed();
+        $this->assertSame(0, AnalyticsEvent::query()->count());
+
+        // Real backfill inserts the valid minimal job with null meta/user_id and original timestamp.
+        $this->artisan('analytics:backfill-jobs')->assertFailed();
+        $this->assertSame(1, AnalyticsEvent::query()->count());
+        $event = AnalyticsEvent::query()->first();
+        $this->assertSame('job:'.$validJobId, $event->idempotency_key);
+        $this->assertSame('login', $event->name);
+        $this->assertNull($event->user_id);
+        $this->assertNull($event->meta);
+        $this->assertSame('2026-09-28 11:10:00', $event->created_at->utc()->format('Y-m-d H:i:s'));
+
+        // Worker execution on both legacy payloads must not throw or duplicate.
+        $workerValid = unserialize($minimalValid, ['allowed_classes' => [RecordAnalytics::class]]);
+        $fakeJob = \Mockery::mock(\Illuminate\Contracts\Queue\Job::class);
+        $fakeJob->shouldReceive('getJobId')->andReturn($validJobId);
+        $workerValid->setJob($fakeJob);
+        $workerValid->handle();
+        $this->assertSame(1, AnalyticsEvent::query()->count());
+
+        $workerInvalid = unserialize($missingName, ['allowed_classes' => [RecordAnalytics::class]]);
+        $workerInvalid->handle();
+        $this->assertSame(1, AnalyticsEvent::query()->count());
+    }
 }
