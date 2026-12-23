@@ -250,6 +250,8 @@ TXT],
                 $page->update(['related_ids' => [$guideId]]);
             }
         }
+
+        (new IndiaSeo)->sync();
     }
 
     private function page(string $type, string $slug, string $title, string $excerpt, string $body, ?int $categoryId, bool $index): Content

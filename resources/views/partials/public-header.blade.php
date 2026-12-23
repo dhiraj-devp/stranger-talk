@@ -1,7 +1,7 @@
 <header class="nav">
-    <a class="mark" href="{{ route('landing') }}" tabindex="-1" aria-hidden="true">
+    <span class="mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="22" height="22"><rect x="3" y="6" width="18" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg>
-    </a>
+    </span>
     @include('partials.brand', ['href' => route('landing')])
     <nav class="nav-links" aria-label="Page">
         <a href="{{ route('landing') }}#how">How It Works</a>

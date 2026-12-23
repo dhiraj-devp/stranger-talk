@@ -8,7 +8,7 @@ class AnalyticsEvent extends Model
 {
     public $timestamps = false;
 
-    protected $fillable = ['user_id', 'name', 'meta', 'created_at'];
+    protected $fillable = ['user_id', 'name', 'meta', 'idempotency_key', 'created_at'];
 
     protected function casts(): array
     {

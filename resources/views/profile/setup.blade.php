@@ -26,6 +26,8 @@
                 @endforeach
             </select>
             <p class="fine">If we recognized your network location, that country is selected. Change it if it is wrong.</p>
+            <label class="choice"><input type="checkbox" name="confirm_age" value="1" @checked(old('confirm_age')) required> I confirm that I am 18 years of age or older.</label>
+            <label class="choice"><input type="checkbox" name="accept_terms" value="1" @checked(old('accept_terms')) required> I agree to the <a href="{{ route('terms') }}" target="_blank" rel="noopener">Terms of Service</a>, <a href="{{ route('privacy') }}" target="_blank" rel="noopener">Privacy Policy</a>, and <a href="{{ route('guidelines') }}" target="_blank" rel="noopener">Community Guidelines</a>.</label>
             <button class="btn btn-primary" type="submit">Continue</button>
         </form>
     </section>

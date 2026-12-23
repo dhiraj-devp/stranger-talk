@@ -7,6 +7,7 @@ use App\Models\Report;
 use App\Models\SiteSetting;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -21,15 +22,17 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        try {
-            $settings = \App\Models\PlatformSetting::query()->first();
-            if ($settings) {
-                config(['features.preference_matching' => (bool) $settings->preference_matching]);
-                if (is_array($settings->limits)) {
-                    config(['platform.limits' => array_merge(config('platform.limits'), $settings->limits)]);
+        if (! $this->app->environment('testing')) {
+            try {
+                $settings = Cache::remember('platform.settings.row', 60, fn () => \App\Models\PlatformSetting::query()->first());
+                if ($settings) {
+                    config(['features.preference_matching' => (bool) $settings->preference_matching]);
+                    if (is_array($settings->limits)) {
+                        config(['platform.limits' => array_merge(config('platform.limits'), $settings->limits)]);
+                    }
                 }
+            } catch (\Throwable) {
             }
-        } catch (\Throwable) {
         }
 
         if ($this->app->environment('production')) {
@@ -63,14 +66,19 @@ class AppServiceProvider extends ServiceProvider
             }
         });
 
-        foreach (['login', 'register', 'password' => 'password_reset', 'matchmaking', 'next', 'reports', 'blocks', 'signal', 'google', 'chat', 'api' => 'signal'] as $name => $key) {
+        foreach (['login', 'register', 'password' => 'password_reset', 'matchmaking', 'next', 'reports', 'blocks', 'signal', 'google', 'chat', 'chat_read', 'pulse', 'api'] as $name => $key) {
             if (is_int($name)) {
                 $name = $key;
             }
             RateLimiter::for($name, function (Request $request) use ($key, $name) {
                 $bucket = $request->user()?->id ?: strtolower((string) $request->input('email')).'|'.$request->ip();
+                $default = match ($key) {
+                    'chat_read', 'api' => 120,
+                    'pulse' => 30,
+                    default => 60,
+                };
 
-                return Limit::perMinute(max(1, (int) config('platform.limits.'.$key, 60)))->by($name.$bucket);
+                return Limit::perMinute(max(1, (int) config('platform.limits.'.$key, $default)))->by($name.$bucket);
             });
         }
     }

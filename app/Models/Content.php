@@ -12,8 +12,10 @@ class Content extends Model
     public const TYPES = ['page', 'post', 'guide', 'faq', 'glossary'];
 
     public const RESERVED = [
-        'login', 'home', 'video', 'admin', 'privacy', 'terms', 'guidelines', 'health', 'auth', 'api',
-        'profile', 'match', 'blocks', 'banned', 'blog', 'guides', 'up', 'storage', 'css', 'js', 'hi',
+        'login', 'logout', 'logout-all', 'home', 'video', 'admin', 'privacy', 'terms', 'guidelines', 'community-guidelines',
+        'health', 'auth', 'api', 'profile', 'preferences', 'match', 'blocks', 'banned', 'blog', 'guides', 'up',
+        'storage', 'css', 'js', 'hi', 'analytics', 'sitemap.xml', 'robots.txt', 'site.webmanifest', 'webrtc.js',
+        'favicon.ico', 'favicon.svg', 'index.php',
         'conversation-starters', 'random-question-generator', 'would-you-rather', 'random-topic-generator',
     ];
 
@@ -71,8 +73,22 @@ class Content extends Model
             if ($chunk === '') {
                 continue;
             }
-            if (str_starts_with($chunk, '## ')) {
+            if (str_starts_with($chunk, '### ')) {
+                $blocks[] = ['type' => 'h3', 'text' => trim(substr($chunk, 4))];
+            } elseif (str_starts_with($chunk, '## ')) {
                 $blocks[] = ['type' => 'h2', 'text' => trim(substr($chunk, 3))];
+            } elseif (preg_match('/^(?:-\s+|\*\s+)/m', $chunk) && ! preg_match('/^[^-\*\n]/m', $chunk)) {
+                $items = array_values(array_filter(array_map(
+                    fn (string $line) => trim(preg_replace('/^(?:-\s+|\*\s+)/', '', trim($line)) ?? ''),
+                    preg_split("/\R/", $chunk) ?: []
+                )));
+                $blocks[] = ['type' => 'ul', 'items' => $items];
+            } elseif (preg_match('/^\d+\.\s+/m', $chunk) && ! preg_match('/^(?!\d+\.\s+)./m', $chunk)) {
+                $items = array_values(array_filter(array_map(
+                    fn (string $line) => trim(preg_replace('/^\d+\.\s+/', '', trim($line)) ?? ''),
+                    preg_split("/\R/", $chunk) ?: []
+                )));
+                $blocks[] = ['type' => 'ol', 'items' => $items];
             } else {
                 $blocks[] = ['type' => 'p', 'text' => $chunk];
             }

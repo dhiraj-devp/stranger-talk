@@ -25,6 +25,8 @@ class MatchController extends Controller
 
     private const MAX_CANDIDATES = 300;
 
+    private const MAX_WAITER_SCAN = 100;
+
     public function find(Request $request): JsonResponse
     {
         if ($denied = $this->denied($request->user())) {
@@ -33,9 +35,7 @@ class MatchController extends Controller
 
         $token = $this->token($request);
         $match = $this->enqueue($request->user(), $token);
-        app(AnalyticsRecorder::class)->track($request->user(), 'find_stranger');
         app(AnalyticsRecorder::class)->track($request->user(), 'search_started');
-        app(AnalyticsRecorder::class)->track($request->user(), 'match_search_started');
         if ($match->status === VideoMatch::WAITING) {
             app(AnalyticsRecorder::class)->track($request->user(), 'search_wait');
         }
@@ -61,7 +61,7 @@ class MatchController extends Controller
             $match = $this->adoptWaiter($user, $match);
         }
 
-        if ($match->status !== VideoMatch::ENDED) {
+        if ($this->isActiveStatus($match->status)) {
             $match = $this->heartbeat($match, $user);
         }
 
@@ -79,7 +79,7 @@ class MatchController extends Controller
         $user = $request->user();
         $match = $this->matchByToken($user, $data['token']);
 
-        if (! $match || $match->status === VideoMatch::ENDED || $match->user_two_id === null) {
+        if (! $match || ! $this->isActiveStatus($match->status) || $match->user_two_id === null) {
             return $this->json(['message' => 'Match is no longer active.'], 409);
         }
 
@@ -96,10 +96,11 @@ class MatchController extends Controller
         }
 
         $version = 0;
-        DB::transaction(function () use ($match, $user, $type, $payload, $isOfferer, &$version) {
+        $candidateDropped = false;
+        DB::transaction(function () use ($match, $user, $type, $payload, $isOfferer, &$version, &$candidateDropped) {
             $locked = VideoMatch::query()->whereKey($match->id)->lockForUpdate()->first();
 
-            if (! $locked || $locked->status === VideoMatch::ENDED || $locked->user_two_id === null) {
+            if (! $locked || ! $this->isActiveStatus($locked->status) || $locked->user_two_id === null) {
                 abort(409, 'Match is no longer active.');
             }
 
@@ -128,25 +129,34 @@ class MatchController extends Controller
                 $current = (int) ($signal['v'] ?? 0);
                 $candidates = $signal['candidates'] ?? [];
 
-                if (($given === null || $current === 0 || $given === $current) && count($candidates) < self::MAX_CANDIDATES) {
-                    $lastId = 0;
+                if ($given === null || $current === 0 || $given === $current) {
+                    if (count($candidates) < self::MAX_CANDIDATES) {
+                        $lastId = 0;
+                        foreach ($candidates as $item) {
+                            $lastId = max($lastId, (int) ($item['id'] ?? 0));
+                        }
 
-                    foreach ($candidates as $item) {
-                        $lastId = max($lastId, (int) ($item['id'] ?? 0));
+                        $candidates[] = [
+                            'id' => $lastId + 1,
+                            'user_id' => $user->id,
+                            'candidate' => $this->iceCandidate($payload),
+                        ];
+                        $signal['candidates'] = $candidates;
+                    } else {
+                        $candidateDropped = true;
                     }
-
-                    $candidates[] = [
-                        'id' => $lastId + 1,
-                        'user_id' => $user->id,
-                        'candidate' => $this->iceCandidate($payload),
-                    ];
-                    $signal['candidates'] = $candidates;
                 }
             } elseif ($type === 'failed') {
                 $locked->status = VideoMatch::FAILED;
                 $locked->end_reason = 'failed';
-            } elseif ($locked->status === VideoMatch::CONNECTING) {
-                $locked->status = VideoMatch::CONNECTED;
+                $locked->ended_at = now();
+            } elseif ($type === 'connected') {
+                if ($locked->status === VideoMatch::CONNECTING) {
+                    $locked->status = VideoMatch::CONNECTED;
+                }
+                if ($locked->connected_at === null) {
+                    $locked->connected_at = now();
+                }
             }
 
             if ($isOfferer) {
@@ -161,7 +171,12 @@ class MatchController extends Controller
             $this->afterSignal($locked, $user, $type);
         });
 
-        return $this->json(['ok' => true, 'v' => $version]);
+        $response = ['ok' => true, 'v' => $version];
+        if ($candidateDropped) {
+            $response['candidate_dropped'] = true;
+        }
+
+        return $this->json($response);
     }
 
     public function next(Request $request): JsonResponse
@@ -176,8 +191,17 @@ class MatchController extends Controller
         }
 
         $this->expireAbandonedSometimes();
-        $this->endTokenMatch($user, $data['token'], 'next');
-        $match = $this->pairOrQueue($user, $data['next_token']);
+        $match = DB::transaction(function () use ($user, $data) {
+            User::query()->whereKey($user->id)->lockForUpdate()->first();
+            $this->endTokenMatch($user, $data['token'], 'next');
+
+            return $this->pairOrQueue($user, $data['next_token']);
+        });
+
+        app(AnalyticsRecorder::class)->track($user, 'search_started');
+        if ($match->status === VideoMatch::WAITING) {
+            app(AnalyticsRecorder::class)->track($user, 'search_wait');
+        }
 
         return $this->json($this->present($match, $user, 0));
     }
@@ -204,7 +228,9 @@ class MatchController extends Controller
     {
         $this->expireAbandonedSometimes();
 
-        $existing = DB::transaction(function () use ($user, $token) {
+        return DB::transaction(function () use ($user, $token) {
+            User::query()->whereKey($user->id)->lockForUpdate()->first();
+
             $active = VideoMatch::query()->active()->forUser($user->id)->orderBy('id')->lockForUpdate()->get();
             $same = $active->first(fn (VideoMatch $match) => $match->tokenFor($user->id) === $token);
 
@@ -218,13 +244,12 @@ class MatchController extends Controller
             foreach ($active as $match) {
                 $match->status = VideoMatch::ENDED;
                 $match->end_reason = 'disconnect';
+                $match->ended_at = now();
                 $match->save();
             }
 
-            return null;
+            return $this->pairOrQueue($user, $token);
         });
-
-        return $existing ?? $this->pairOrQueue($user, $token);
     }
 
     /**
@@ -257,9 +282,9 @@ class MatchController extends Controller
         $ids = $this->openWaiterIds($user->id, $cutoff);
 
         foreach ($ids as $id) {
-            $claimed = DB::transaction(function () use ($id, $user, $token) {
+            $claimed = DB::transaction(function () use ($id, $user, $token, $cutoff) {
                 $waiting = VideoMatch::query()->whereKey($id)->lockForUpdate()->first();
-                if (! $this->isOpenWait($waiting)) {
+                if (! $this->isOpenWait($waiting, $cutoff)) {
                     return null;
                 }
 
@@ -292,14 +317,14 @@ class MatchController extends Controller
      */
     private function adoptWaiter(User $user, VideoMatch $current): VideoMatch
     {
+        $cutoff = now()->subSeconds(self::QUEUE_STALE_SECONDS);
         $token = $current->tokenFor($user->id);
-        if ($token === null || ! $this->isOpenWait($current)) {
+        if ($token === null || ! $this->isOpenWait($current, $cutoff)) {
             return $current;
         }
 
-        $cutoff = now()->subSeconds(self::QUEUE_STALE_SECONDS);
         foreach ($this->openWaiterIds($user->id, $cutoff, $current->id) as $id) {
-            $joined = $this->tryJoin($user, (int) $current->id, (int) $id);
+            $joined = $this->tryJoin($user, (int) $current->id, (int) $id, $cutoff);
             if ($joined instanceof VideoMatch) {
                 return $joined;
             }
@@ -311,19 +336,19 @@ class MatchController extends Controller
         return VideoMatch::query()->find($current->id) ?? $current;
     }
 
-    private function tryJoin(User $user, int $mineId, int $otherId): VideoMatch|false|null
+    private function tryJoin(User $user, int $mineId, int $otherId, \Illuminate\Support\Carbon $cutoff): VideoMatch|false|null
     {
-        return DB::transaction(function () use ($user, $mineId, $otherId) {
+        return DB::transaction(function () use ($user, $mineId, $otherId, $cutoff) {
             $ids = [$mineId, $otherId];
             sort($ids);
             $locked = VideoMatch::query()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $mine = $locked->get($mineId);
             $other = $locked->get($otherId);
 
-            if (! $this->isOpenWait($mine)) {
+            if (! $this->isOpenWait($mine, $cutoff)) {
                 return false;
             }
-            if (! $this->isOpenWait($other)) {
+            if (! $this->isOpenWait($other, $cutoff)) {
                 return null;
             }
 
@@ -367,27 +392,48 @@ class MatchController extends Controller
             ->when($blocked !== [], fn ($query) => $query->whereNotIn('user_one_id', $blocked))
             ->where('user_one_seen_at', '>=', $cutoff)
             ->orderBy('id')
-            ->limit(25)
+            ->limit(self::MAX_WAITER_SCAN)
             ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
     }
 
-    private function isOpenWait(?VideoMatch $match): bool
+    private function isOpenWait(?VideoMatch $match, ?\Illuminate\Support\Carbon $cutoff = null): bool
     {
-        return $match !== null
-            && $match->status === VideoMatch::WAITING
-            && $match->user_two_id === null
-            && $match->user_one_token !== null;
+        if ($match === null
+            || $match->status !== VideoMatch::WAITING
+            || $match->user_two_id !== null
+            || $match->user_one_token === null) {
+            return false;
+        }
+
+        if ($cutoff !== null && $match->user_one_seen_at && $match->user_one_seen_at->lt($cutoff)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private function isActiveStatus(string $status): bool
+    {
+        return in_array($status, [VideoMatch::WAITING, VideoMatch::CONNECTING, VideoMatch::CONNECTED], true);
     }
 
     private function rememberPair(VideoMatch $match, User $actor, int $partnerId): void
     {
         User::query()->whereKey([$actor->id, $partnerId])->update(['status' => User::IN_CALL, 'last_seen_at' => now()]);
         MatchEvent::write($match->id, $actor->id, MatchEvent::CREATED);
-        app(PresenceService::class)->touch($actor->id, 'in_call');
-        app(AnalyticsRecorder::class)->track($actor, 'match_created');
-        app(AnalyticsRecorder::class)->track($actor, 'match_found');
+        $presence = app(PresenceService::class);
+        $presence->touch($actor->id, 'in_call');
+        $presence->touch($partnerId, 'in_call');
+
+        $recorder = app(AnalyticsRecorder::class);
+        $recorder->track($actor, 'match_found', ['match_id' => $match->id], null, 'match_found:'.$match->id.':'.$actor->id);
+        $partner = User::query()->find($partnerId);
+        if ($partner) {
+            $recorder->track($partner, 'match_found', ['match_id' => $match->id], null, 'match_found:'.$match->id.':'.$partner->id);
+        }
+
         $this->broadcast($match);
     }
 
@@ -416,7 +462,7 @@ class MatchController extends Controller
         return DB::transaction(function () use ($match, $user) {
             $locked = VideoMatch::query()->whereKey($match->id)->lockForUpdate()->first();
 
-            if (! $locked || $locked->status === VideoMatch::ENDED) {
+            if (! $locked || ! $this->isActiveStatus($locked->status)) {
                 return $locked ?? $match;
             }
 
@@ -429,6 +475,12 @@ class MatchController extends Controller
             if ($locked->user_two_id && $partnerSeen && $partnerSeen->lt(now()->subSeconds(self::CALL_STALE_SECONDS))) {
                 $locked->status = VideoMatch::ENDED;
                 $locked->end_reason = 'disconnect';
+                $locked->ended_at = now();
+                $locked->save();
+                $this->recordCallEndAnalytics($locked, $user, 'disconnect');
+                app(PresenceService::class)->touch($user->id, 'active');
+
+                return $locked;
             }
 
             $locked->save();
@@ -441,14 +493,14 @@ class MatchController extends Controller
     {
         $match = $this->matchByToken($user, $token);
 
-        if (! $match || $match->status === VideoMatch::ENDED) {
+        if (! $match || ! $this->isActiveStatus($match->status)) {
             return;
         }
 
         DB::transaction(function () use ($match, $reason, $user) {
             $locked = VideoMatch::query()->whereKey($match->id)->lockForUpdate()->first();
 
-            if (! $locked || $locked->status === VideoMatch::ENDED) {
+            if (! $locked || ! $this->isActiveStatus($locked->status)) {
                 return;
             }
 
@@ -462,13 +514,33 @@ class MatchController extends Controller
                 default => MatchEvent::DISCONNECT,
             };
             MatchEvent::write($locked->id, $user->id, $type);
-            app(AnalyticsRecorder::class)->track($user, $reason === 'next' ? 'next' : 'call_ended');
-            if ($reason === 'next') {
-                app(AnalyticsRecorder::class)->track($user, 'next_clicked');
+            $this->recordCallEndAnalytics($locked, $user, $reason);
+            app(PresenceService::class)->touch($user->id, 'offline');
+            if ($locked->user_one_id && $locked->user_two_id) {
+                $partnerId = $locked->user_one_id === $user->id ? (int) $locked->user_two_id : (int) $locked->user_one_id;
+                app(PresenceService::class)->touch($partnerId, 'active');
             }
-            $seconds = $locked->created_at ? (int) $locked->created_at->diffInSeconds($locked->ended_at) : 0;
-            app(AnalyticsRecorder::class)->track($user, 'call_duration', ['seconds' => $seconds]);
         });
+    }
+
+    private function recordCallEndAnalytics(VideoMatch $match, User $user, string $reason): void
+    {
+        $recorder = app(AnalyticsRecorder::class);
+        if ($match->user_two_id === null) {
+            $recorder->track($user, 'queue_left', ['reason' => $reason]);
+
+            return;
+        }
+
+        if ($reason === 'next') {
+            $recorder->track($user, 'next');
+        }
+        $recorder->track($user, 'call_ended', ['reason' => $reason], null, 'call_ended:'.$match->id);
+
+        if ($match->connected_at !== null && $match->ended_at !== null) {
+            $seconds = (int) $match->connected_at->diffInSeconds($match->ended_at, true);
+            $recorder->track($user, 'call_duration', ['seconds' => $seconds], null, 'call_duration:'.$match->id);
+        }
     }
 
     private function matchByToken(User $user, string $token): ?VideoMatch
@@ -495,14 +567,16 @@ class MatchController extends Controller
     {
         $queueCutoff = now()->subSeconds(self::QUEUE_STALE_SECONDS);
         $callCutoff = now()->subSeconds(self::CALL_STALE_SECONDS);
+        $now = now();
 
         VideoMatch::query()
             ->where('status', VideoMatch::WAITING)
             ->where('user_one_seen_at', '<', $queueCutoff)
             ->update([
-                'status' => VideoMatch::ENDED,
+                'status' => VideoMatch::EXPIRED,
                 'end_reason' => 'disconnect',
-                'updated_at' => now(),
+                'ended_at' => $now,
+                'updated_at' => $now,
             ]);
 
         VideoMatch::query()
@@ -510,9 +584,10 @@ class MatchController extends Controller
             ->where('user_one_seen_at', '<', $callCutoff)
             ->where('user_two_seen_at', '<', $callCutoff)
             ->update([
-                'status' => VideoMatch::ENDED,
+                'status' => VideoMatch::EXPIRED,
                 'end_reason' => 'disconnect',
-                'updated_at' => now(),
+                'ended_at' => $now,
+                'updated_at' => $now,
             ]);
     }
 
@@ -534,7 +609,7 @@ class MatchController extends Controller
         $candidates = $signal['candidates'] ?? [];
         $outgoing = [];
         $maxId = $cursor;
-        $paired = $match->user_two_id !== null && $match->status !== VideoMatch::ENDED;
+        $paired = $match->user_two_id !== null && $this->isActiveStatus($match->status);
         $role = null;
 
         if ($paired) {
@@ -643,14 +718,13 @@ class MatchController extends Controller
     {
         if ($type === 'offer') {
             MatchEvent::write($match->id, $user->id, MatchEvent::STARTED);
-            app(AnalyticsRecorder::class)->track($user, 'connection_started');
+            app(AnalyticsRecorder::class)->track($user, 'connection_started', ['match_id' => $match->id], null, 'connection_started:'.$match->id);
         } elseif ($type === 'connected') {
             MatchEvent::write($match->id, $user->id, MatchEvent::CONNECTED);
-            app(AnalyticsRecorder::class)->track($user, 'connection_connected');
-            app(AnalyticsRecorder::class)->track($user, 'call_connected');
+            app(AnalyticsRecorder::class)->track($user, 'call_connected', ['match_id' => $match->id], null, 'call_connected:'.$match->id);
         } elseif ($type === 'failed') {
             MatchEvent::write($match->id, $user->id, MatchEvent::FAILED);
-            app(AnalyticsRecorder::class)->track($user, 'connection_failed');
+            app(AnalyticsRecorder::class)->track($user, 'connection_failed', ['match_id' => $match->id], null, 'connection_failed:'.$match->id);
         }
 
         app(PresenceService::class)->touch($user->id, 'in_call');

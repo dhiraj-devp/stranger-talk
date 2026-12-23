@@ -14,7 +14,7 @@ class ContentController extends Controller
 
     public function blog(Request $request): View|RedirectResponse
     {
-        return $this->collection($request, 'post', 'Blog', 'Notes on how Koko Meet works and how to handle a random video chat.', '/blog');
+        return $this->collection($request, ['post', 'page'], 'Blog', 'Notes on how Koko Meet works, plus the public pages for random video chat in India.', '/blog');
     }
 
     public function guides(Request $request): View|RedirectResponse
@@ -47,13 +47,17 @@ class ContentController extends Controller
         return $this->show($content);
     }
 
-    private function collection(Request $request, string $type, string $name, string $description, string $path): View|RedirectResponse
+    private function collection(Request $request, string|array $type, string $name, string $description, string $path): View|RedirectResponse
     {
         if ((string) $request->query('page') === '1') {
-            return redirect($path);
+            return redirect($path, 301);
         }
-        $items = Content::query()->public()->where('type', $type)->latest('published_at')->paginate(10)->withQueryString();
+        $perPage = $path === '/blog' ? 30 : 10;
+        $items = Content::query()->public()->whereIn('type', (array) $type)->latest('published_at')->paginate($perPage)->withQueryString();
         $page = max(1, (int) $request->query('page', 1));
+        if ($page > 1 && $page > $items->lastPage()) {
+            abort(404);
+        }
         $canonical = $page > 1 ? $path.'?page='.$page : $path;
 
         return view('content.index', [

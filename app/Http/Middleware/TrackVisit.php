@@ -13,20 +13,25 @@ class TrackVisit
 {
     public function handle(Request $request, Closure $next): Response
     {
+        $key = (string) $request->cookie('koko_vid', '');
+        $needsCookie = ! preg_match('/^[A-Za-z0-9]{32}$/', $key);
+        if ($needsCookie) {
+            $key = Str::random(32);
+        }
+
+        $isCandidate = $this->shouldTrackRequest($request);
+        if ($isCandidate && $needsCookie) {
+            cookie()->queue(cookie('koko_vid', $key, 60 * 24, '/', null, $request->isSecure(), true, false, 'lax'));
+        }
+
         $response = $next($request);
 
-        if (! $this->shouldTrack($request, $response)) {
+        if (! $isCandidate || $response->getStatusCode() >= 300) {
             return $response;
         }
 
         try {
-            $key = (string) $request->cookie('koko_vid', '');
-            if (! preg_match('/^[A-Za-z0-9]{32}$/', $key)) {
-                $key = Str::random(32);
-                cookie()->queue(cookie('koko_vid', $key, 60 * 24, '/', null, $request->isSecure(), true, false, 'lax'));
-            }
-
-            $ip = filter_var($request->ip(), FILTER_VALIDATE_IP) ? $request->ip() : null;
+            $ipHash = $this->anonymizedIp($request->ip());
             $visit = Visit::query()->firstOrCreate(
                 ['key' => $key],
                 [
@@ -34,12 +39,12 @@ class TrackVisit
                     'referrer_host' => $this->referrer($request),
                     'device' => $this->device($request),
                     'country' => $this->country($request),
-                    'ip_address' => $ip,
+                    'ip_address' => $ipHash,
                     'started_at' => now(),
                 ]
             );
-            if ($ip && $visit->ip_address === null) {
-                $visit->forceFill(['ip_address' => $ip])->save();
+            if ($ipHash && $visit->ip_address === null) {
+                $visit->forceFill(['ip_address' => $ipHash])->save();
             }
 
             PageView::query()->create([
@@ -55,17 +60,37 @@ class TrackVisit
         return $response;
     }
 
-    private function shouldTrack(Request $request, Response $response): bool
+    private function shouldTrackRequest(Request $request): bool
     {
-        if (! $request->isMethod('GET') || $request->expectsJson() || $response->getStatusCode() >= 400) {
+        if (! $request->isMethod('GET') || $request->expectsJson()) {
             return false;
         }
 
-        return ! $request->is(
-            'admin', 'admin/*', 'match/*', 'api/webrtc/*', 'up', 'health', 'webrtc.js',
-            'analytics/*', 'sitemap.xml', 'robots.txt', 'site.webmanifest', 'favicon.ico',
+        if ($request->is(
+            'admin', 'admin/*', 'match/*', 'api/*', 'api/webrtc/*', 'up', 'health', 'webrtc.js',
+            'analytics/*', 'sitemap.xml', 'robots.txt', 'site.webmanifest', 'favicon.ico', 'favicon.svg',
             'login', 'auth', 'auth/*'
-        );
+        )) {
+            return false;
+        }
+
+        $agent = strtolower((string) $request->userAgent());
+        if ($agent !== '' && preg_match('/bot|crawl|spider|slurp|mediapartners|facebookexternalhit|lighthouse|headless|uptime|pingdom|curl|wget|python-requests/', $agent)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private function anonymizedIp(?string $ip): ?string
+    {
+        if (! is_string($ip) || ! filter_var($ip, FILTER_VALIDATE_IP)) {
+            return null;
+        }
+
+        $key = (string) config('app.key', 'kokomeet');
+
+        return substr(hash_hmac('sha256', $ip, $key), 0, 32);
     }
 
     private function path(Request $request): string

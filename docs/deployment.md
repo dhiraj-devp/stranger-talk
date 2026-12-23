@@ -148,6 +148,71 @@ sudo certbot --nginx -d talk.dvmsoft.in
 
 No passwords or tokens are included in that JSON.
 
+## Two-Stage Migration-First Rollout (KokoMeet Stabilization Release)
+
+> **Important:** `database/migrations/2026_12_23_000001_stabilization_indexes_and_analytics_idempotency.php` is **not yet pushed to production**. Do **not** run `php artisan migrate --force` on production until this file exists on the production server, and do **not** deploy the full application release until the migration is verified complete.
+
+> **Proxy note:** Do **not** rely on `TRUSTED_PROXIES=*` long-term. Confirm whether DNS is proxied through Cloudflare or routed directly to Hostinger LiteSpeed/Apache before setting `TRUSTED_PROXIES`.
+
+### Stage 1 — Migration-only deployment (backward-compatible with old code)
+
+Only nullable columns and new indexes are added; the currently deployed code continues running safely.
+
+1. Record the current production commit SHA (`git rev-parse HEAD`) and confirm an off-server DB backup exists.
+2. Transfer **only** `database/migrations/2026_12_23_000001_stabilization_indexes_and_analytics_idempotency.php` to production (via `scp`/hPanel File Manager, or a dedicated migration-only commit/tag checked out to a clean path — do not overwrite application files yet).
+3. Run the targeted migration and verify:
+
+```bash
+php artisan migrate --path=database/migrations/2026_12_23_000001_stabilization_indexes_and_analytics_idempotency.php --force
+php artisan migrate:status
+```
+
+4. Confirm the new columns/indexes exist before starting Stage 2:
+   - `analytics_events.idempotency_key` (`UNIQUE`) + `analytics_events_created_user_idx`
+   - `matches.connected_at` + `matches_queue_seen_idx`
+   - `match_messages_created_at_idx`
+   - `page_views_visit_path_id_idx`
+   - `users.terms_accepted_at`, `users.age_confirmed_at`
+
+### Stage 2 — Full application release (only AFTER Stage 1 passes)
+
+```bash
+git pull origin main
+composer install --no-dev --optimize-autoloader
+php artisan optimize:clear
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+```
+
+After code release:
+- On **shared Hostinger hosting (no Supervisor)**: set `QUEUE_CONNECTION=sync` in production `.env`, then re-run `php artisan config:cache`. (`App\Jobs\RecordAnalytics` is the only `ShouldQueue` job in this codebase.)
+- On a **VPS with Supervisor**: start `queue:work --sleep=1 --tries=3 --max-time=3600` (safe with existing backlog because `RecordAnalytics` enforces `job:{id}` idempotency).
+
+### Stage 3 — Historical analytics backfill & verification (`jobs` stays untouched)
+
+```bash
+# 1. Read-only dry run — record "Eligible analytics jobs", "Would insert", and "Last inspected job ID"
+php artisan analytics:backfill-jobs --dry-run
+
+# 2. Execute backfill (does NOT delete or modify jobs)
+php artisan analytics:backfill-jobs --chunk=250
+
+# 3. Re-run dry run to confirm 0 remaining inserts up to that Last inspected job ID
+php artisan analytics:backfill-jobs --dry-run
+
+# 4. Recompute daily rollups across recovered date range
+php artisan analytics:rollup --from=2026-09-27 --to=2026-12-23
+```
+
+Compare recovered `analytics_events` rows (`WHERE idempotency_key LIKE 'job:%'`) against the dry-run **Eligible analytics jobs** (minus in-batch/DB duplicates) — **not** against a hardcoded total `jobs` count, because live traffic may add rows before `QUEUE_CONNECTION=sync` is enabled.
+
+### Rollback
+
+- **Code rollback:** `git checkout <prev_sha> && php artisan optimize:clear && php artisan config:cache && php artisan route:cache && php artisan view:cache`
+- **Migration rollback (only if needed):** `php artisan migrate:rollback --step=1`
+- **Do not** run `queue:flush` or delete `jobs` until backfill verification is signed off.
+
 ## Local Windows note
 
 This project was developed with PHP and MySQL from XAMPP. Redis, Reverb, Supervisor, and coturn are not installed on that machine. `php artisan serve --host=127.0.0.1 --port=8010` is enough for local email/password video chat.

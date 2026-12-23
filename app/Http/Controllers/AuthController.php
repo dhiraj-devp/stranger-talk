@@ -50,6 +50,9 @@ class AuthController extends Controller
 
         RateLimiter::clear($key);
         $request->session()->regenerate();
+        if ($request->user()->isBanned()) {
+            return redirect()->route('banned');
+        }
         $request->user()->forceFill(['status' => User::ACTIVE, 'last_seen_at' => now()])->save();
         app(AnalyticsRecorder::class)->track($request->user(), 'login');
 
@@ -189,6 +192,8 @@ class AuthController extends Controller
         $user = $request->user();
         $this->endMatches($user);
         DB::table('sessions')->where('user_id', $user->id)->delete();
+        $user->tokens()->delete();
+        $user->forceFill(['remember_token' => Str::random(60)])->save();
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
@@ -204,9 +209,12 @@ class AuthController extends Controller
         VideoMatch::query()->active()->forUser($user->id)->update([
             'status' => VideoMatch::ENDED,
             'end_reason' => 'disconnect',
+            'ended_at' => now(),
             'updated_at' => now(),
         ]);
-        $user->forceFill(['status' => User::OFFLINE])->save();
+        if (! $user->isBanned()) {
+            $user->forceFill(['status' => User::OFFLINE])->save();
+        }
     }
 
     private function throttleKey(string $type, Request $request, ?string $email = null): string

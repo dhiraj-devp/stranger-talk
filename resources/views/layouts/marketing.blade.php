@@ -31,8 +31,14 @@
     <meta property="og:title" content="{{ $ogTitle }}">
     <meta property="og:description" content="{{ $ogDescription }}">
     <meta property="og:url" content="{{ $canonical }}">
-    <meta property="og:type" content="website">
-    <meta property="og:locale" content="{{ str_replace('-', '_', $brand->locale ?: 'en') }}">
+    <meta property="og:type" content="{{ isset($seo) ? $seo->ogType : 'website' }}">
+    @if (isset($seo) && $seo->ogType === 'article' && $seo->publishedAt)
+        <meta property="article:published_time" content="{{ $seo->publishedAt }}">
+    @endif
+    @if (isset($seo) && $seo->ogType === 'article' && $seo->modifiedAt)
+        <meta property="article:modified_time" content="{{ $seo->modifiedAt }}">
+    @endif
+    <meta property="og:locale" content="{{ str_replace('-', '_', $brand->locale && $brand->locale !== 'en' ? $brand->locale : 'en_IN') }}">
     @if ($ogImage)
         <meta property="og:image" content="{{ $ogImage }}">
     @endif
@@ -60,7 +66,7 @@
         <script type="application/ld+json">{!! $seo->jsonLd !!}</script>
     @endisset
     @if (app()->environment('production') && ($brand->ga_measurement_id || $brand->gtm_id))
-        <script src="{{ asset('js/analytics.js') }}" @if ($brand->gtm_id) data-gtm="{{ $brand->gtm_id }}" @endif @if ($brand->ga_measurement_id) data-ga="{{ $brand->ga_measurement_id }}" @endif></script>
+        <script defer src="{{ asset('js/analytics.js') }}?v={{ filemtime(public_path('js/analytics.js')) }}" @if ($brand->gtm_id) data-gtm="{{ $brand->gtm_id }}" @endif @if ($brand->ga_measurement_id) data-ga="{{ $brand->ga_measurement_id }}" @endif></script>
         @if ($brand->gtm_id)
             <script async src="https://www.googletagmanager.com/gtm.js?id={{ $brand->gtm_id }}"></script>
         @elseif ($brand->ga_measurement_id)
@@ -69,7 +75,10 @@
     @endif
 </head>
 <body class="@yield('body-class', 'marketing')">
+    @if (app()->environment('production') && $brand->gtm_id)
+        <noscript><iframe src="https://www.googletagmanager.com/ns.html?id={{ $brand->gtm_id }}" height="0" width="0" hidden></iframe></noscript>
+    @endif
     @yield('content')
-    <script src="{{ asset('js/pulse.js') }}?v={{ filemtime(public_path('js/pulse.js')) }}"></script>
+    <script defer src="{{ asset('js/pulse.js') }}?v={{ filemtime(public_path('js/pulse.js')) }}"></script>
 </body>
 </html>

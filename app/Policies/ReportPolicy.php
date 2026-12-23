@@ -9,6 +9,6 @@ class ReportPolicy
 {
     public function update(User $user, Report $report): bool
     {
-        return (bool) $user->is_admin;
+        return in_array($user->staffRole(), ['admin', 'moderator'], true);
     }
 }

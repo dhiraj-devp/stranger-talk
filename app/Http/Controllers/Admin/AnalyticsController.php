@@ -8,6 +8,8 @@ use App\Models\PageView;
 use App\Models\Visit;
 use App\Services\AnalyticsRollup;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -73,10 +75,20 @@ class AnalyticsController extends Controller
             $out = fopen('php://output', 'w');
             fputcsv($out, ['Label', 'Value']);
             foreach ($table as $row) {
-                fputcsv($out, [$row['label'], $row['value']]);
+                fputcsv($out, [self::safeCsv($row['label']), $row['value']]);
             }
             fclose($out);
         }, $section.'.csv', ['Content-Type' => 'text/csv']);
+    }
+
+    public static function safeCsv(mixed $value): string
+    {
+        $str = (string) $value;
+        if ($str !== '' && in_array($str[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'".$str;
+        }
+
+        return $str;
     }
 
     private function rows(Request $request, AnalyticsRollup $rollup): array
@@ -87,16 +99,30 @@ class AnalyticsController extends Controller
             [$from, $to] = [$to, $from];
         }
         try {
-            if ($from->diffInDays($to) <= 14) {
-                for ($cursor = $from->copy(); $cursor->lte($to); $cursor->addDay()) {
-                    $rollup->day($cursor);
-                }
-            } else {
+            $today = now()->toDateString();
+            if ($to->toDateString() >= $today && Cache::add('analytics.rollup.today', 1, 120)) {
                 $rollup->day(now());
             }
+
             $rows = DailyMetric::query()
                 ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
                 ->get();
+
+            // If a short historical window has no pre-rolled metrics yet, backfill only missing days.
+            if ($from->diffInDays($to) <= 14) {
+                $existingDates = $rows->pluck('date')->map(fn ($d) => $d->toDateString())->unique()->all();
+                for ($cursor = $from->copy(); $cursor->lte($to); $cursor->addDay()) {
+                    $ds = $cursor->toDateString();
+                    if (! in_array($ds, $existingDates, true)) {
+                        $rollup->day($cursor);
+                    }
+                }
+                if (count($existingDates) < ($from->diffInDays($to) + 1)) {
+                    $rows = DailyMetric::query()
+                        ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
+                        ->get();
+                }
+            }
         } catch (\Throwable) {
             $rows = collect();
         }
@@ -108,14 +134,19 @@ class AnalyticsController extends Controller
     {
         $sum = fn (string $metric, string $dimension = '') => (int) $rows->where('metric', $metric)->when($dimension !== '', fn ($set) => $set->where('dimension', $dimension))->sum('value');
         $event = fn (string $name) => $sum('event', $name);
+        $registrations = $sum('registrations') ?: ($event('signup_completed') + $event('registration'));
+        $callSeconds = $sum('call_duration_seconds');
+        $callCount = $event('call_duration');
 
         return match ($section) {
             'acquisition' => ['Visits' => $sum('visits'), 'Referrers' => $sum('referrer')],
             'funnel' => [
                 'Landing views' => $sum('path_views', '/'),
+                'Registrations' => $registrations,
                 'Sign-ins' => $event('login'),
                 'Profiles' => $event('profile_completed'),
                 'Searches' => $event('search_started'),
+                'Matches found' => $event('match_found'),
                 'Connected' => $event('call_connected'),
                 'Next' => $event('next'),
                 'Reports' => $event('report'),
@@ -124,7 +155,8 @@ class AnalyticsController extends Controller
                 'Connected' => $event('call_connected'),
                 'Next' => $event('next'),
                 'Ended' => $event('call_ended'),
-                'Duration events' => $event('call_duration'),
+                'Call seconds' => $callSeconds,
+                'Avg seconds' => $callCount > 0 ? (int) round($callSeconds / $callCount) : 0,
             ],
             'geography' => ['Visits' => $sum('visits')],
             'devices' => ['Visits' => $sum('visits')],
@@ -134,7 +166,10 @@ class AnalyticsController extends Controller
                 'Visits' => $sum('visits'),
                 'Page views' => $sum('page_views'),
                 'Visible seconds' => $sum('duration'),
+                'Registrations' => $registrations,
                 'DAU' => $sum('dau'),
+                'D1 retained' => $sum('retention_d1'),
+                'D7 retained' => $sum('retention_d7'),
             ],
         };
     }
@@ -147,53 +182,61 @@ class AnalyticsController extends Controller
             $from = $toEnd->copy()->subDays(30)->startOfDay();
         }
 
-        $pageViews = PageView::query()
-            ->with('visit:id,ip_address')
-            ->whereBetween('entered_at', [$from, $toEnd])
-            ->get(['id', 'visit_id', 'entered_at']);
+        $isSqlite = DB::connection()->getDriverName() === 'sqlite';
+        $dayExpr = $isSqlite ? "strftime('%Y-%m-%d', page_views.entered_at)" : 'DATE(page_views.entered_at)';
+        $hourExpr = $isSqlite ? "CAST(strftime('%H', page_views.entered_at) AS INTEGER)" : 'HOUR(page_views.entered_at)';
+
+        $dayRows = PageView::query()
+            ->leftJoin('visits', 'visits.id', '=', 'page_views.visit_id')
+            ->whereBetween('page_views.entered_at', [$from, $toEnd])
+            ->selectRaw("{$dayExpr} as d, COUNT(page_views.id) as views, COUNT(DISTINCT visits.ip_address) as uniques")
+            ->groupByRaw($dayExpr)
+            ->get()
+            ->keyBy('d');
 
         $days = [];
         for ($cursor = $from->copy(); $cursor->lte($toEnd); $cursor->addDay()) {
-            $days[$cursor->toDateString()] = ['label' => $cursor->toDateString(), 'value' => 0, 'ips' => []];
+            $key = $cursor->toDateString();
+            $row = $dayRows->get($key);
+            $days[] = [
+                'label' => $key,
+                'value' => (int) ($row->views ?? 0),
+                'uniques' => (int) ($row->uniques ?? 0),
+            ];
         }
+
+        $reportDay = $to->copy()->startOfDay();
+        $hourRows = PageView::query()
+            ->leftJoin('visits', 'visits.id', '=', 'page_views.visit_id')
+            ->whereBetween('page_views.entered_at', [$reportDay, $reportDay->copy()->endOfDay()])
+            ->selectRaw("{$hourExpr} as h, COUNT(page_views.id) as views, COUNT(DISTINCT visits.ip_address) as uniques")
+            ->groupByRaw($hourExpr)
+            ->get()
+            ->keyBy(fn ($r) => (int) $r->h);
+
         $hours = [];
         for ($hour = 0; $hour < 24; $hour++) {
-            $hours[$hour] = ['label' => sprintf('%02d:00', $hour), 'views' => 0, 'ips' => []];
+            $row = $hourRows->get($hour);
+            $hours[] = [
+                'label' => sprintf('%02d:00', $hour),
+                'views' => (int) ($row->views ?? 0),
+                'uniques' => (int) ($row->uniques ?? 0),
+            ];
         }
 
-        $reportDay = $to->copy()->startOfDay()->toDateString();
-        $unique = [];
-        foreach ($pageViews as $view) {
-            $at = $view->entered_at;
-            if (! $at) {
-                continue;
-            }
-            $day = $at->toDateString();
-            if (! isset($days[$day])) {
-                continue;
-            }
-            $days[$day]['value']++;
-            $ip = $view->visit->ip_address ?? null;
-            if (is_string($ip) && $ip !== '') {
-                $days[$day]['ips'][$ip] = true;
-                $unique[$ip] = true;
-            }
-            if ($day === $reportDay) {
-                $hour = (int) $at->format('G');
-                $hours[$hour]['views']++;
-                if (is_string($ip) && $ip !== '') {
-                    $hours[$hour]['ips'][$ip] = true;
-                }
-            }
-        }
+        $totals = PageView::query()
+            ->leftJoin('visits', 'visits.id', '=', 'page_views.visit_id')
+            ->whereBetween('page_views.entered_at', [$from, $toEnd])
+            ->selectRaw('COUNT(page_views.id) as views, COUNT(DISTINCT visits.ip_address) as uniques')
+            ->first();
 
         return [
-            'views' => $pageViews->count(),
-            'uniques' => count($unique),
+            'views' => (int) ($totals->views ?? 0),
+            'uniques' => (int) ($totals->uniques ?? 0),
             'visits' => Visit::query()->whereBetween('started_at', [$from, $toEnd])->count(),
-            'day' => $reportDay,
-            'days' => array_map(fn (array $day) => ['label' => $day['label'], 'value' => $day['value'], 'uniques' => count($day['ips'])], array_values($days)),
-            'hours' => array_map(fn (array $hour) => ['label' => $hour['label'], 'views' => $hour['views'], 'uniques' => count($hour['ips'])], $hours),
+            'day' => $reportDay->toDateString(),
+            'days' => $days,
+            'hours' => $hours,
         ];
     }
 
@@ -208,7 +251,7 @@ class AnalyticsController extends Controller
             default => 'path_views',
         };
         $wanted = match ($section) {
-            'funnel' => ['login', 'signup_completed', 'profile_completed', 'search_started', 'call_connected', 'next', 'report'],
+            'funnel' => ['login', 'signup_completed', 'profile_completed', 'search_started', 'match_found', 'call_connected', 'next', 'report'],
             'calls' => ['call_connected', 'call_duration', 'next', 'call_ended'],
             'moderation' => ['report', 'block'],
             default => null,

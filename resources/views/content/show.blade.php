@@ -13,7 +13,7 @@
             @if ($content->type === 'faq' && $content->faqPairs() !== [])
                 @foreach ($content->faqPairs() as $faq)
                     <h2>{{ $faq['q'] }}</h2>
-                    <p>{{ $faq['a'] }}</p>
+                    <p>{!! \App\Models\Content::linked($faq['a']) !!}</p>
                 @endforeach
             @elseif ($content->type === 'glossary' && $content->glossaryTerms() !== [])
                 <dl>
@@ -26,13 +26,30 @@
                 @foreach ($content->blocks() as $block)
                     @if ($block['type'] === 'h2')
                         <h2>{{ $block['text'] }}</h2>
+                    @elseif ($block['type'] === 'h3')
+                        <h3>{{ $block['text'] }}</h3>
+                    @elseif ($block['type'] === 'ul')
+                        <ul>
+                            @foreach ($block['items'] as $item)
+                                <li>{!! \App\Models\Content::linked($item) !!}</li>
+                            @endforeach
+                        </ul>
+                    @elseif ($block['type'] === 'ol')
+                        <ol>
+                            @foreach ($block['items'] as $item)
+                                <li>{!! \App\Models\Content::linked($item) !!}</li>
+                            @endforeach
+                        </ol>
                     @else
                         <p>{!! \App\Models\Content::linked($block['text']) !!}</p>
                     @endif
                 @endforeach
             @endif
             @if ($content->published_at)
-                <p class="meta">Published {{ $content->published_at->toFormattedDateString() }}@if ($content->updated_at) · Updated {{ $content->updated_at->toFormattedDateString() }}@endif</p>
+                <p class="meta">
+                    @if ($content->author)By {{ $content->author->name }} · @endif
+                    Published <time datetime="{{ $content->published_at->toAtomString() }}">{{ $content->published_at->toFormattedDateString() }}</time>@if ($content->updated_at) · Updated <time datetime="{{ $content->updated_at->toAtomString() }}">{{ $content->updated_at->toFormattedDateString() }}</time>@endif
+                </p>
             @endif
         </article>
         @if ($related->isNotEmpty())

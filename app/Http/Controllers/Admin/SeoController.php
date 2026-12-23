@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\Author;
 use App\Models\Content;
 use App\Models\ContentCategory;
@@ -30,8 +31,10 @@ class SeoController extends Controller
         $published = Content::query()->where('status', 'published');
         $titles = Content::query()->pluck('title')->countBy()->filter(fn ($count) => $count > 1)->keys();
         $descriptions = Content::query()->whereNotNull('seo_description')->pluck('seo_description')->countBy()->filter(fn ($count) => $count > 1)->keys();
-        $known = collect(['/', '/privacy', '/terms', '/guidelines', '/blog', '/guides', '/login'])
-            ->merge(Content::query()->public()->get()->map(fn (Content $content) => $content->publicPath()));
+        $known = collect([
+            '/', '/privacy', '/terms', '/guidelines', '/blog', '/guides', '/login',
+            '/conversation-starters', '/random-question-generator', '/would-you-rather', '/random-topic-generator',
+        ])->merge(Content::query()->public()->get()->map(fn (Content $content) => $content->publicPath()));
         $broken = NavigationItem::query()->orderBy('id')->get()->filter(function (NavigationItem $item) use ($known) {
             $path = parse_url($item->url, PHP_URL_PATH) ?: $item->url;
 
@@ -39,7 +42,7 @@ class SeoController extends Controller
         });
 
         return view('admin.seo.overview', [
-            'indexable' => (clone $published)->where('robots_index', true)->count() + 6,
+            'indexable' => (clone $published)->where('robots_index', true)->count() + 10,
             'noindex' => (clone $published)->where('robots_index', false)->count(),
             'missingDescription' => (clone $published)->where(function ($query) {
                 $query->whereNull('seo_description')->orWhere('seo_description', '');
@@ -99,6 +102,15 @@ class SeoController extends Controller
             'robots_extra' => ['nullable', 'string', 'max:2000'],
         ]);
 
+        if (($data['header_cta_url'] ?? '') !== '' && $data['header_cta_url'] !== null) {
+            $cta = (string) $data['header_cta_url'];
+            $safeCta = (str_starts_with($cta, 'https://') && filter_var($cta, FILTER_VALIDATE_URL))
+                || (str_starts_with($cta, '/') && ! str_starts_with($cta, '//') && preg_match('/^\/[a-z0-9\-\/]*(#[a-z0-9\-]+)?$/', $cta));
+            if (! $safeCta) {
+                return back()->withInput()->withErrors(['header_cta_url' => 'Use a site path or an https URL.']);
+            }
+        }
+
         if ($data['canonical_base'] ?? null) {
             $parts = parse_url($data['canonical_base']);
             if (! is_array($parts) || ($parts['scheme'] ?? '') !== 'https' || empty($parts['host']) || isset($parts['user']) || ! in_array($parts['path'] ?? '', ['', '/'], true)) {
@@ -122,7 +134,7 @@ class SeoController extends Controller
             if ($label === '' && $url === '') {
                 continue;
             }
-            if ($label === '' || ! str_starts_with($url, 'https://')) {
+            if ($label === '' || ! str_starts_with($url, 'https://') || ! filter_var($url, FILTER_VALIDATE_URL)) {
                 return back()->withInput()->withErrors(['social_url' => 'Each social profile needs a label and an https URL.']);
             }
             $socials[] = ['label' => $label, 'url' => $url];
@@ -135,7 +147,7 @@ class SeoController extends Controller
             }
             if ($request->hasFile($field)) {
                 $request->validate([
-                    $field => ['file', 'mimes:jpg,jpeg,png,webp,gif,svg,ico', 'max:2048'],
+                    $field => ['file', 'mimes:jpg,jpeg,png,webp,gif,ico', 'max:2048'],
                 ]);
                 $data[$field] = $this->storeImage($request->file($field))->path;
             }
@@ -148,6 +160,10 @@ class SeoController extends Controller
             $css = ":root{--violet:{$site->primary_color};--theme:{$site->theme_color};}";
             file_put_contents(public_path('css/brand.css'), $css);
         }
+        AuditLog::write($request->user(), 'update_seo_settings', $site, [
+            'robots_disallow_all' => $site->robots_disallow_all,
+            'canonical_base' => $site->canonical_base,
+        ], $request->ip());
 
         return back()->with('status', 'Site settings saved.');
     }
@@ -174,6 +190,7 @@ class SeoController extends Controller
     {
         $content = new Content;
         $this->saveContent($request, $content);
+        AuditLog::write($request->user(), 'create_content', $content, ['slug' => $content->slug], $request->ip());
 
         return redirect()->route('admin.content.edit', $content)->with('audit', $auditor->forContent($content->fresh()));
     }
@@ -189,12 +206,14 @@ class SeoController extends Controller
     public function updateContent(Request $request, Content $content, SeoAuditor $auditor): RedirectResponse
     {
         $this->saveContent($request, $content);
+        AuditLog::write($request->user(), 'update_content', $content, ['slug' => $content->slug], $request->ip());
 
         return back()->with('audit', $auditor->forContent($content->fresh()))->with('status', 'Content saved.');
     }
 
-    public function destroyContent(Content $content): RedirectResponse
+    public function destroyContent(Request $request, Content $content): RedirectResponse
     {
+        AuditLog::write($request->user(), 'delete_content', $content, ['slug' => $content->slug], $request->ip());
         $content->delete();
 
         return redirect()->route('admin.content')->with('status', 'Content deleted.');
@@ -232,6 +251,7 @@ class SeoController extends Controller
             'image_alt' => ['nullable', 'string', 'max:160'],
         ]);
         if ($request->hasFile('image')) {
+            $request->validate(['image' => ['file', 'mimes:jpg,jpeg,png,webp,gif', 'max:2048']]);
             $data['image'] = $this->storeImage($request->file('image'), $data['image_alt'] ?? null)->path;
         }
         Author::query()->create($data);
@@ -288,15 +308,20 @@ class SeoController extends Controller
         if ($data['to_path'] && SeoRedirect::query()->where('from_path', $data['to_path'])->where('enabled', true)->exists()) {
             return back()->withInput()->withErrors(['to_path' => 'That destination is already a redirect. Point at the final URL.']);
         }
+        if (SeoRedirect::query()->where('to_path', $data['from_path'])->where('enabled', true)->exists()) {
+            return back()->withInput()->withErrors(['from_path' => 'Another redirect points to this path. Update that redirect to avoid a chain.']);
+        }
         $data['enabled'] = $request->has('enabled');
-        SeoRedirect::query()->create($data);
+        $redirect = SeoRedirect::query()->create($data);
         SeoRedirect::forgetCache();
+        AuditLog::write($request->user(), 'create_redirect', $redirect, ['from' => $redirect->from_path, 'to' => $redirect->to_path], $request->ip());
 
         return back()->with('status', 'Redirect saved.');
     }
 
-    public function destroyRedirect(SeoRedirect $redirect): RedirectResponse
+    public function destroyRedirect(Request $request, SeoRedirect $redirect): RedirectResponse
     {
+        AuditLog::write($request->user(), 'delete_redirect', $redirect, ['from' => $redirect->from_path], $request->ip());
         $redirect->delete();
         SeoRedirect::forgetCache();
 
@@ -383,7 +408,10 @@ class SeoController extends Controller
             'featured' => ['nullable', 'boolean'],
             'sort_order' => ['nullable', 'integer', 'min:0', 'max:999'],
         ]);
-        if (($data['canonical'] ?? '') !== '' && ! preg_match('#^/|^https://#', $data['canonical'])) {
+        if (($data['canonical'] ?? '') !== '' && ! (
+            (str_starts_with($data['canonical'], '/') && ! str_starts_with($data['canonical'], '//'))
+            || (str_starts_with($data['canonical'], 'https://') && filter_var($data['canonical'], FILTER_VALIDATE_URL))
+        )) {
             throw ValidationException::withMessages(['canonical' => 'Canonical must be a site path or an https URL.']);
         }
         if (($data['json_ld'] ?? '') !== '') {
@@ -412,15 +440,19 @@ class SeoController extends Controller
 
     private function storeImage(UploadedFile $file, ?string $alt = null): MediaAsset
     {
+        $size = @getimagesize($file->getRealPath());
+        $ext = strtolower($file->getClientOriginalExtension());
+        if ($size === false && $ext !== 'ico') {
+            throw ValidationException::withMessages(['file' => 'Uploaded file must be a valid image.']);
+        }
         $path = $file->store('seo', 'public');
-        $size = @getimagesize($file->getRealPath()) ?: [null, null];
 
         return MediaAsset::query()->create([
             'path' => $path,
             'alt' => $alt,
             'mime' => $file->getMimeType(),
-            'width' => $size[0],
-            'height' => $size[1],
+            'width' => $size ? $size[0] : null,
+            'height' => $size ? $size[1] : null,
         ]);
     }
 

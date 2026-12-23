@@ -23,7 +23,7 @@
             </summary>
             <form id="pref-form" class="prefs-card">
                 <p class="prefs-title">Who you want to meet</p>
-                <p class="prefs-lead">This choice is saved to your account and is how new matches are chosen.</p>
+                <p class="prefs-lead">@if (config('features.preference_matching')) Saved to your account and used when pairing. @else Saved to your account for when preference matching is turned on. @endif</p>
                 <label for="gender_preference">Gender</label>
                 <select id="gender_preference" name="gender_preference">
                     @foreach (['anyone' => 'Anyone', 'male' => 'Male', 'female' => 'Female', 'other' => 'Other'] as $value => $label)
@@ -137,11 +137,13 @@
             <select id="report-reason">
                 <option value="harassment">Harassment</option>
                 <option value="nudity">Nudity or sexual content</option>
+                <option value="underage">Underage user or child safety</option>
                 <option value="spam">Spam</option>
                 <option value="abuse">Abuse</option>
                 <option value="suspicious">Suspicious behavior</option>
                 <option value="other">Other</option>
             </select>
+            <label class="choice"><input id="report-also-block" type="checkbox" checked> Also block this person and end the call</label>
             <label for="report-note">Details (optional)</label>
             <textarea id="report-note" maxlength="500"></textarea>
             <button id="report-send" type="submit">Send report</button>
@@ -152,7 +154,7 @@
     <script type="application/json" id="ice-servers">@json($iceServers)</script>
     <script type="application/json" id="reverb-config">@json($reverb)</script>
     <script src="{{ asset('js/room-state.js') }}?v={{ filemtime(public_path('js/room-state.js')) }}"></script>
-    <script src="{{ route('webrtc.script') }}"></script>
+    <script src="{{ route('webrtc.script') }}?v={{ filemtime(resource_path('js/webrtc.js')) }}"></script>
     <script src="{{ asset('js/room-ui.js') }}?v={{ filemtime(public_path('js/room-ui.js')) }}"></script>
     <script src="{{ asset('js/chat.js') }}?v={{ filemtime(public_path('js/chat.js')) }}"></script>
     <script src="{{ asset('js/pulse.js') }}?v={{ filemtime(public_path('js/pulse.js')) }}"></script>

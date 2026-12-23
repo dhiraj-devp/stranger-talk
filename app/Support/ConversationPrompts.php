@@ -76,7 +76,13 @@ class ConversationPrompts
     public static function questions(): array
     {
         return [
-            'Funny' => self::starters()['Funny'],
+            'Curiosity' => [
+                'What is something new you learned recently that surprised you?',
+                'Which skill looks easy from the outside but takes real patience?',
+                'If you had one extra hour every evening, how would you use it?',
+                'What topic could you talk about for ten minutes with no preparation?',
+                'What question do you wish people asked you more often?',
+            ],
             'Interesting' => [
                 'What is a place in your city that visitors usually miss?',
                 'Which language do you wish you could speak a little better?',
@@ -84,14 +90,48 @@ class ConversationPrompts
                 'If you could learn one practical skill this year, what would it be?',
                 'What is a story your family tells too often?',
             ],
-            'First conversation' => self::starters()['First conversation'],
-            'Travel' => self::starters()['Travel'],
-            'Movies' => self::starters()['Movies'],
-            'Music' => self::starters()['Music'],
-            'Food' => self::starters()['Food'],
-            'Hobbies' => self::starters()['Hobbies'],
-            'General' => self::starters()['General'],
-            'Hindi' => self::starters()['Hindi'],
+            'Memories' => [
+                'What was your favourite game to play outside as a kid?',
+                'Which school or college trip do you still laugh about?',
+                'What smell instantly brings back an old memory?',
+                'What was the first thing you bought with your own money?',
+                'Which festival memory stands out the most to you?',
+            ],
+            'Pop culture' => [
+                'Which web series did you finish faster than expected?',
+                'What book or video changed how you think about something?',
+                'Is there a celebrity interview or podcast you recommend?',
+                'Which song from ten years ago still hits every time?',
+                'What fictional world would you spend a weekend visiting?',
+            ],
+            'Travel & places' => [
+                'What is the best sunrise or sunset spot you have seen in person?',
+                'If you could swap weather with another city for a week, which one?',
+                'What is one thing every traveller should try in your state?',
+                'Do you prefer famous landmarks or quiet backstreets?',
+                'Which food city in India is still on your wish list?',
+            ],
+            'Light debate' => [
+                'Chai or filter coffee — and how strongly do you feel about it?',
+                'Is it better to arrive ten minutes early or right on time?',
+                'Are spoilers ever okay after a movie has been out for a month?',
+                'Phone call or voice note — which one is less annoying?',
+                'Is winter better than monsoon where you live?',
+            ],
+            'Future & goals' => [
+                'What is one small goal you actually want to finish this month?',
+                'Where do you picture living if work or college location did not matter?',
+                'What habit would make your mornings ten times calmer?',
+                'If you started a tiny weekend project tomorrow, what would it be?',
+                'What is one place you want to see before turning thirty?',
+            ],
+            'Hindi' => [
+                'Aapne haal hi mein kaun si achhi movie ya series dekhi? (What good movie or series did you watch recently?)',
+                'Aapke shehar ki sabse khaas cheez kya hai? (What is the most special thing about your city?)',
+                'Subah uthne ke baad aap sabse pehle kya karte hain? (What is the first thing you do after waking up?)',
+                'Aapko kaun sa mausam sabse zyada pasand hai? (Which season do you like the most?)',
+                'Bachpan ka koi mazedaar kissa yaad hai? (Do you remember a funny childhood story?)',
+            ],
         ];
     }
 

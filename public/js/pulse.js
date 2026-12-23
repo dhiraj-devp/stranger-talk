@@ -22,5 +22,5 @@
     window.addEventListener('pagehide', send);
     setInterval(function () {
         if (document.visibilityState === 'visible') send();
-    }, 15000);
+    }, 30000);
 })();

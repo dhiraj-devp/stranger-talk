@@ -24,6 +24,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $trusted = env('TRUSTED_PROXIES', '*');
+        $middleware->trustProxies(at: $trusted === '*' ? '*' : array_filter(array_map('trim', explode(',', (string) $trusted))));
         $middleware->redirectGuestsTo(fn () => route('login'));
         $middleware->redirectUsersTo(fn () => route('home'));
         $middleware->alias([
@@ -32,9 +34,9 @@ return Application::configure(basePath: dirname(__DIR__))
             'active' => EnsureNotBanned::class,
             'profile' => EnsureProfileComplete::class,
         ]);
-        $middleware->append(TrackVisit::class);
-        $middleware->append(SeoRedirects::class);
         $middleware->append(SecurityHeaders::class);
+        $middleware->append(SeoRedirects::class);
+        $middleware->web(append: [TrackVisit::class]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->render(function (Throwable $e, Request $request) {

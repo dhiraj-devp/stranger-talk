@@ -17,7 +17,7 @@
                     <li>Browser-based video chat</li>
                     <li>Block and report controls</li>
                 </ul>
-                <p class="fine">Matches are random. Koko Meet does not currently guarantee a match by gender, city, state, country, or language. Saved gender and country preferences do not currently affect matching.</p>
+                <p class="fine">@if (config('features.preference_matching')) Matching considers saved gender and country preferences when both users match, subject to availability and safety rules. @else Matches are random. Koko Meet does not currently guarantee a match by gender, city, state, country, or language. Saved gender and country preferences do not currently affect matching. @endif</p>
             </div>
             <div class="hero-stage">
                 @include('partials.call-preview', ['size' => 'compact'])
@@ -110,6 +110,7 @@
 
         <nav class="section link-row" aria-label="More about Koko Meet">
             <a href="/random-video-chat">Random video chat</a>
+            <a href="/free-video-chat">Free video chat</a>
             <a href="/random-video-chat-india">Random video chat in India</a>
             <a href="/one-to-one-video-chat">One-to-one video chat</a>
             <a href="/video-chat-with-strangers">Video chat with strangers</a>
@@ -119,6 +120,7 @@
             <a href="/omegle-alternative">Omegle alternative</a>
             <a href="/ometv-alternative">OmeTV alternative</a>
             <a href="{{ route('tools.starters') }}">Conversation starters</a>
+            <a href="/help">Camera &amp; mic help</a>
             <a href="/safety">Safety</a>
             <a href="{{ route('blog') }}">Blog</a>
         </nav>

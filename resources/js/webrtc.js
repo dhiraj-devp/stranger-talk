@@ -1,5 +1,6 @@
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
 let iceServerList = null;
+let iceServerExpiresAt = 0;
 
 const remoteVideo = document.getElementById('remote');
 const localVideo = document.getElementById('local');
@@ -40,6 +41,8 @@ let iceRestarts = 0;
 let restartingNow = false;
 let publishing = false;
 let failureTimer = null;
+let connectTimer = null;
+let disconnectRecoveryTimer = null;
 let mediaReadySent = false;
 let diagSerial = 0;
 const iceErrors = [];
@@ -124,16 +127,23 @@ if (reportBtn && reportBox) {
     reportBox.addEventListener('submit', async (event) => {
         event.preventDefault();
         try {
-            await api('/match/report', {
+            const alsoBlockEl = document.getElementById('report-also-block');
+            const alsoBlock = !!(alsoBlockEl && alsoBlockEl.checked);
+            const res = await api('/match/report', {
                 method: 'POST',
                 body: JSON.stringify({
                     token: pageToken,
                     reason: document.getElementById('report-reason').value,
                     description: document.getElementById('report-note').value,
+                    also_block: alsoBlock,
                 }),
             });
             reportBox.hidden = true;
-            setStatus('Report sent');
+            if (res && res.blocked) {
+                onStrangerGone('blocked');
+            } else {
+                setStatus('Report sent');
+            }
         } catch (error) {
             setStatus(error.message || 'Report could not be sent');
         }
@@ -170,6 +180,12 @@ document.body.addEventListener('click', () => {
 
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && !stopped) pollOnce();
+});
+
+window.addEventListener('pagehide', () => {
+    if (!ignoreUnload() && joined && !stopped) {
+        beacon(pageToken);
+    }
 });
 
 start();
@@ -238,22 +254,21 @@ async function onNext() {
     document.body.classList.add('is-skipping');
     paintPartner(null);
     closePeer();
-    stopMedia();
     resetPeerState();
     searchingAgain = true;
     setStatus('Finding someone...');
     if (againBtn) againBtn.hidden = true;
 
     try {
+        await ensureMedia();
+        muteBtn.disabled = false;
+        cameraReady(true);
         const data = await api('/match/next', {
             method: 'POST',
             body: JSON.stringify({ token: previousToken, next_token: pageToken }),
         });
         if (ticket !== epoch) return;
         joined = true;
-        await ensureMedia();
-        muteBtn.disabled = false;
-        cameraReady(true);
         stopped = false;
         endingUi = false;
         await applyState(data);
@@ -319,8 +334,13 @@ async function pollOnce() {
         if (ticket !== epoch || stopped) return;
         misses += 1;
         if (misses >= 15) {
-            onStrangerGone('poll-miss');
-            return;
+            if (pc && pc.connectionState === 'connected') {
+                setStatus('Reconnecting...');
+                paintQuality('Reconnecting', true);
+            } else {
+                onStrangerGone('poll-miss');
+                return;
+            }
         }
     } finally {
         pollInFlight = false;
@@ -496,15 +516,47 @@ async function publishOffer(extra) {
     await flushLocalCandidates();
 }
 
+function scheduleConnectTimeout() {
+    if (connectTimer || mediaReadySent) return;
+    connectTimer = setTimeout(() => {
+        connectTimer = null;
+        if (!pc || mediaReadySent || endingUi || stopped) return;
+        if (pc.connectionState === 'connected' || pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') return;
+        reportConnectionFailed();
+    }, 25000);
+}
+
+function reportConnectionFailed() {
+    if (endingUi) return;
+    api('/match/signal', {
+        method: 'POST',
+        body: JSON.stringify({ token: pageToken, type: 'failed', payload: {} }),
+    }).catch(() => {});
+    failCall('Connection failed', false);
+}
+
 function scheduleRestart() {
-    if (failureTimer || iceRestarts >= 1) return;
+    if (failureTimer) return;
+    if (iceRestarts >= 1) {
+        failureTimer = setTimeout(() => {
+            failureTimer = null;
+            if (!pc || endingUi) return;
+            if (pc.connectionState === 'connected' || pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') return;
+            reportConnectionFailed();
+        }, 6000);
+        return;
+    }
     failureTimer = setTimeout(() => {
         failureTimer = null;
-        if (!pc) return;
+        if (!pc || endingUi) return;
         if (pc.connectionState === 'connected' || pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') return;
         if (pc.iceConnectionState !== 'failed' && pc.connectionState !== 'failed') return;
-        restartOffer().catch(() => {});
-    }, 12000);
+        if (peerRole === 'offerer') {
+            restartOffer().catch(() => reportConnectionFailed());
+        } else {
+            reportConnectionFailed();
+        }
+    }, 8000);
 }
 
 async function restartOffer() {
@@ -525,7 +577,11 @@ async function restartOffer() {
 
 function markConnected() {
     clearTimeout(failureTimer);
+    clearTimeout(connectTimer);
+    clearTimeout(disconnectRecoveryTimer);
     failureTimer = null;
+    connectTimer = null;
+    disconnectRecoveryTimer = null;
     iceRestarts = 0;
     setStatus('Connected');
     remoteVideo.play().catch(() => {});
@@ -558,15 +614,37 @@ function showRemoteTrack(track) {
     if (!remoteSoundOn) audioTip.hidden = false;
 }
 
-async function loadIceServers() {
-    if (iceServerList) return iceServerList;
-    const data = await api('/api/webrtc/ice-servers');
-    const servers = data && data.iceServers;
-    if (!Array.isArray(servers) || servers.length === 0) {
-        throw new Error('Video relay did not return a server list.');
+function readEmbeddedIceServers() {
+    try {
+        const el = document.getElementById('ice-servers');
+        if (!el || !el.textContent) return [];
+        const parsed = JSON.parse(el.textContent);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (error) {
+        return [];
     }
-    iceServerList = servers;
-    return iceServerList;
+}
+
+async function loadIceServers() {
+    if (iceServerList && Date.now() < iceServerExpiresAt) return iceServerList;
+    try {
+        const data = await api('/api/webrtc/ice-servers');
+        const servers = data && data.iceServers;
+        if (Array.isArray(servers) && servers.length > 0) {
+            iceServerList = servers;
+            iceServerExpiresAt = Date.now() + (20 * 60 * 60 * 1000);
+            return iceServerList;
+        }
+    } catch (error) {
+        // Fall back to embedded STUN servers so calls still work during TURN hiccups.
+    }
+    const fallback = readEmbeddedIceServers();
+    if (fallback.length > 0) {
+        iceServerList = fallback;
+        iceServerExpiresAt = Date.now() + (60 * 1000);
+        return iceServerList;
+    }
+    throw new Error('Video relay did not return a server list.');
 }
 
 async function ensurePeer(role) {
@@ -606,9 +684,22 @@ async function ensurePeer(role) {
         if (!pc) return;
         if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
             clearTimeout(failureTimer);
+            clearTimeout(disconnectRecoveryTimer);
             failureTimer = null;
+            disconnectRecoveryTimer = null;
             remoteVideo.play().catch(() => {});
             if (pc.connectionState === 'connected') markConnected();
+            return;
+        }
+        if (pc.iceConnectionState === 'disconnected') {
+            paintQuality('Reconnecting', true);
+            if (!disconnectRecoveryTimer) {
+                disconnectRecoveryTimer = setTimeout(() => {
+                    disconnectRecoveryTimer = null;
+                    if (!pc) return;
+                    if (pc.iceConnectionState === 'disconnected') scheduleRestart();
+                }, 6000);
+            }
             return;
         }
         if (pc.iceConnectionState === 'failed') scheduleRestart();
@@ -618,11 +709,15 @@ async function ensurePeer(role) {
         if (!pc) return;
         if (pc.connectionState === 'connected') {
             clearTimeout(disconnectTimer);
+            clearTimeout(disconnectRecoveryTimer);
+            disconnectRecoveryTimer = null;
             markConnected();
         } else if (pc.connectionState === 'failed') {
             scheduleRestart();
         }
     };
+
+    scheduleConnectTimeout();
 
     if (role === 'offerer') {
         await publishOffer();
@@ -696,7 +791,11 @@ function failCall(message, notify) {
 function closePeer() {
     clearInterval(qualityTimer);
     clearTimeout(failureTimer);
+    clearTimeout(connectTimer);
+    clearTimeout(disconnectRecoveryTimer);
     failureTimer = null;
+    connectTimer = null;
+    disconnectRecoveryTimer = null;
     if (!pc) return;
     const connection = pc;
     pc = null;
@@ -775,7 +874,11 @@ function resetPeerState() {
     publishing = false;
     mediaReadySent = false;
     clearTimeout(failureTimer);
+    clearTimeout(connectTimer);
+    clearTimeout(disconnectRecoveryTimer);
     failureTimer = null;
+    connectTimer = null;
+    disconnectRecoveryTimer = null;
     signalVersion = 0;
     holdLocalCandidates = false;
     heldLocal = [];
@@ -868,17 +971,38 @@ async function sampleQuality() {
 }
 
 window.__reacquireMedia = async function () {
-    stopMedia();
-    await ensureMedia();
+    const prevMic = micOn;
+    const prevCam = camOn;
+    const oldStream = localStream;
+    let nextStream;
+    try {
+        nextStream = await navigator.mediaDevices.getUserMedia(mediaConstraints());
+    } catch (error) {
+        nextStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+    }
+    if (oldStream) {
+        oldStream.getTracks().forEach((track) => track.stop());
+    }
+    localStream = nextStream;
+    localVideo.srcObject = localStream;
+    micOn = prevMic;
+    camOn = prevCam;
+    localStream.getAudioTracks().forEach((track) => { track.enabled = micOn; });
+    localStream.getVideoTracks().forEach((track) => { track.enabled = camOn; });
     muteBtn.disabled = false;
     cameraReady(true);
+    label(muteBtn, micOn ? 'Mute' : 'Unmute', !micOn);
+    if (cameraBtn) label(cameraBtn, camOn ? 'Camera' : 'Camera off', !camOn);
     if (!pc || !localStream) return;
     const senders = pc.getSenders();
-    localStream.getTracks().forEach((track) => {
+    for (const track of localStream.getTracks()) {
         const sender = senders.find((item) => item.track && item.track.kind === track.kind);
-        if (sender) sender.replaceTrack(track);
-        else pc.addTrack(track, localStream);
-    });
+        if (sender) {
+            try { await sender.replaceTrack(track); } catch (error) {}
+        } else {
+            pc.addTrack(track, localStream);
+        }
+    }
 };
 
 async function probeMedia(constraints) {

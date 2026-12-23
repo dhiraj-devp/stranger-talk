@@ -14,6 +14,7 @@ class ToolController extends Controller
     {
         return $this->show(
             'starters',
+            'Conversation Starters',
             'Conversation Starters for Meeting Someone New',
             'Conversation Starters – Questions to Ask Someone New | Koko Meet',
             'Find conversation starters and interesting questions to help break the ice and start a friendly conversation.',
@@ -21,7 +22,8 @@ class ToolController extends Controller
             'Not sure what to say when you meet someone new? Explore simple questions and conversation ideas that can help start a friendly discussion. These prompts are for a conversation on Koko Meet or anywhere else. They are not a matching filter.',
             ConversationPrompts::payload(ConversationPrompts::starters()),
             'Show another question',
-            '/random-video-chat'
+            '/random-video-chat',
+            'Random Video Chat'
         );
     }
 
@@ -29,14 +31,16 @@ class ToolController extends Controller
     {
         return $this->show(
             'questions',
+            'Random Questions',
             'Random Question Generator – Find Something to Talk About',
             'Random Question Generator – Conversation Questions | Koko Meet',
             'Generate interesting random questions to break the ice and start better conversations.',
             '/random-question-generator',
-            'Pick a category and draw another question. The list is on this page, so you can read it without an account. Nothing here is saved.',
+            'Pick a category and draw another question. Every question here is unique from our conversation starters list and runs locally without an account.',
             ConversationPrompts::payload(ConversationPrompts::questions()),
             'Next question',
-            '/talk-to-strangers'
+            '/talk-to-strangers',
+            'Talk to Strangers'
         );
     }
 
@@ -44,6 +48,7 @@ class ToolController extends Controller
     {
         return $this->show(
             'rather',
+            'Would You Rather',
             'Would You Rather – Fun Questions for Conversations',
             'Would You Rather Questions – Fun Conversation Game | Koko Meet',
             'Explore fun would-you-rather questions for friendly conversations and icebreakers.',
@@ -51,7 +56,8 @@ class ToolController extends Controller
             'Use these as icebreakers in a conversation. Koko Meet does not include this as a game inside the call. Keep the questions light, and leave any conversation that stops being comfortable.',
             ConversationPrompts::payload(ConversationPrompts::rather()),
             'Another question',
-            '/one-to-one-video-chat'
+            '/one-to-one-video-chat',
+            'One-to-One Video Chat'
         );
     }
 
@@ -59,6 +65,7 @@ class ToolController extends Controller
     {
         return $this->show(
             'topics',
+            'Random Topics',
             'Random Topic Generator – Find Something Interesting to Discuss',
             'Random Topic Generator – Find Conversation Ideas | Koko Meet',
             'Generate a random topic to help start an interesting conversation.',
@@ -66,11 +73,12 @@ class ToolController extends Controller
             'Draw a topic when a conversation needs a starting point. Topics are ideas, not a promise about who you will meet.',
             ConversationPrompts::payload(ConversationPrompts::topics(), true),
             'New topic',
-            '/meet-new-people-online'
+            '/meet-new-people-online',
+            'Meet New People Online'
         );
     }
 
-    private function show(string $mode, string $heading, string $title, string $description, string $path, string $intro, array $payload, string $button, string $cta): View
+    private function show(string $mode, string $crumb, string $heading, string $title, string $description, string $path, string $intro, array $payload, string $button, string $cta, string $ctaLabel): View
     {
         return view('tools.prompts', [
             'mode' => $mode,
@@ -79,8 +87,9 @@ class ToolController extends Controller
             'groups' => $payload['groups'],
             'button' => $button,
             'cta' => $cta,
+            'ctaLabel' => $ctaLabel,
             'payload' => $payload,
-            'seo' => $this->seo->page($heading, $description, $path, $title),
+            'seo' => $this->seo->page($crumb, $description, $path, $title),
         ]);
     }
 }

@@ -21,6 +21,7 @@ class SafetyController extends Controller
             'token' => ['required', 'string', 'max:64'],
             'reason' => ['required', 'in:'.implode(',', Report::REASONS)],
             'description' => ['nullable', 'string', 'max:500'],
+            'also_block' => ['nullable', 'boolean'],
         ]);
 
         $match = $this->matchFor($request, $data['token']);
@@ -30,10 +31,22 @@ class SafetyController extends Controller
         }
 
         $safety->report($request->user(), $partner, $match->id, $data['reason'], $data['description'] ?? null);
-        app(AnalyticsRecorder::class)->track($request->user(), 'report');
-        app(AnalyticsRecorder::class)->track($request->user(), 'report_submitted');
+        $autoBlocked = $request->boolean('also_block') || $data['reason'] === 'underage';
+        if ($autoBlocked) {
+            $safety->block($request->user(), $partner);
+            DB::transaction(function () use ($match) {
+                $locked = VideoMatch::query()->whereKey($match->id)->lockForUpdate()->first();
+                if ($locked && in_array($locked->status, [VideoMatch::WAITING, VideoMatch::CONNECTING, VideoMatch::CONNECTED], true)) {
+                    $locked->status = VideoMatch::ENDED;
+                    $locked->end_reason = 'end';
+                    $locked->ended_at = now();
+                    $locked->save();
+                }
+            });
+        }
+        app(AnalyticsRecorder::class)->track($request->user(), 'report', ['reason' => $data['reason']]);
 
-        return response()->json(['ok' => true]);
+        return response()->json(['ok' => true, 'blocked' => $autoBlocked]);
     }
 
     public function block(Request $request, SafetyService $safety): JsonResponse
@@ -48,14 +61,14 @@ class SafetyController extends Controller
         $safety->block($request->user(), $partner);
         DB::transaction(function () use ($match) {
             $locked = VideoMatch::query()->whereKey($match->id)->lockForUpdate()->first();
-            if ($locked && $locked->status !== VideoMatch::ENDED) {
+            if ($locked && in_array($locked->status, [VideoMatch::WAITING, VideoMatch::CONNECTING, VideoMatch::CONNECTED], true)) {
                 $locked->status = VideoMatch::ENDED;
                 $locked->end_reason = 'end';
+                $locked->ended_at = now();
                 $locked->save();
             }
         });
         app(AnalyticsRecorder::class)->track($request->user(), 'block');
-        app(AnalyticsRecorder::class)->track($request->user(), 'block_submitted');
 
         return response()->json(['ok' => true, 'status' => 'ended']);
     }

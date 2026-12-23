@@ -2,7 +2,7 @@
 
 @section('title', 'Sign in — '.($brand->site_name ?? 'Koko Meet'))
 @section('robots', 'noindex,nofollow')
-@section('canonical', route('login'))
+@section('canonical', $brand->absolute('/login'))
 @section('description', 'Sign in to start a conversation.')
 
 @section('content')

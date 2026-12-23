@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -21,6 +22,12 @@ class CloudflareTurn
 
         if (! is_string($keyId) || trim($keyId) === '' || ! is_string($token) || trim($token) === '') {
             throw new RuntimeException('Cloudflare TURN is not configured.');
+        }
+
+        $cacheKey = 'cloudflare.turn.ice.'.substr(hash('sha256', trim($keyId)), 0, 16);
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && $cached !== []) {
+            return $cached;
         }
 
         $url = 'https://rtc.live.cloudflare.com/v1/turn/keys/'.rawurlencode(trim($keyId)).'/credentials/generate-ice-servers';
@@ -49,6 +56,8 @@ class CloudflareTurn
 
             throw new RuntimeException('Cloudflare TURN returned no ice servers.');
         }
+
+        Cache::put($cacheKey, $servers, 300);
 
         return $servers;
     }

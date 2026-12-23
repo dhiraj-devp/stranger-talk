@@ -50,6 +50,8 @@ class PlatformTest extends TestCase
         $this->actingAs($user)->post('/profile/setup', [
             'gender' => 'male',
             'country_code' => 'IN',
+            'confirm_age' => '1',
+            'accept_terms' => '1',
         ])->assertRedirect('/home');
         $user->refresh();
         $this->assertSame('male', $user->gender);

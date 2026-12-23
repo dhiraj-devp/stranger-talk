@@ -115,12 +115,15 @@ class PanelController extends Controller
 
     public function unban(Request $request, User $user, SafetyService $safety): RedirectResponse
     {
+        if ($redirect = $this->freshGoogle($request)) {
+            return $redirect;
+        }
         $safety->unban($user, $request->user(), $request->ip());
 
         return back()->with('status', 'User unbanned.');
     }
 
-    public function updateUser(Request $request, User $user): RedirectResponse
+    public function updateUser(Request $request, User $user, SafetyService $safety): RedirectResponse
     {
         if ($redirect = $this->freshGoogle($request)) {
             return $redirect;
@@ -139,6 +142,7 @@ class PanelController extends Controller
         if ($user->staffRole() === 'admin' && $data['role'] !== 'admin' && $adminCount <= 1) {
             return back()->withErrors(['role' => 'The last administrator cannot be demoted.']);
         }
+        $wasBanned = $user->isBanned();
         $user->forceFill([
             'name' => $data['name'],
             'gender' => ($data['gender'] ?? null) ?: null,
@@ -147,7 +151,12 @@ class PanelController extends Controller
             'status' => $data['status'],
             'is_admin' => $data['role'] === 'admin',
         ])->save();
-        \App\Models\AuditLog::write($request->user(), 'update_user', $user, ['role' => $data['role']], $request->ip());
+        if ($data['status'] === User::BANNED && ! $wasBanned) {
+            $safety->ban($user, $request->user(), 'Banned via user edit', null, null, $request->ip());
+        } elseif ($data['status'] !== User::BANNED && $wasBanned) {
+            $safety->unban($user, $request->user(), $request->ip());
+        }
+        \App\Models\AuditLog::write($request->user(), 'update_user', $user, ['role' => $data['role'], 'status' => $data['status']], $request->ip());
 
         return back()->with('status', 'User updated.');
     }
@@ -194,8 +203,8 @@ class PanelController extends Controller
             ->when($request->filled('from'), fn ($query) => $query->where('created_at', '>=', $request->date('from')))
             ->when($request->filled('to'), fn ($query) => $query->where('created_at', '<=', $request->date('to')->endOfDay()))
             ->when($status === Report::PENDING && $hot->isNotEmpty(), function ($query) use ($hot) {
-                $ids = $hot->implode(',');
-                $query->orderByRaw('case when reported_user_id in ('.$ids.') then 0 else 1 end');
+                $placeholders = implode(',', array_fill(0, $hot->count(), '?'));
+                $query->orderByRaw("case when reported_user_id in ({$placeholders}) then 0 else 1 end", $hot->all());
             })
             ->latest()
             ->paginate(20)
@@ -218,6 +227,12 @@ class PanelController extends Controller
             'moderator_notes' => ['nullable', 'string', 'max:1000'],
             'moderator_id' => ['nullable', 'integer', 'exists:users,id'],
         ]);
+        if (! empty($data['moderator_id'])) {
+            $assignee = User::query()->find($data['moderator_id']);
+            if (! $assignee || ! in_array($assignee->staffRole(), ['admin', 'moderator'], true)) {
+                return back()->withErrors(['moderator_id' => 'Assignee must be a moderator or administrator.']);
+            }
+        }
         $report->fill([
             'status' => $data['status'],
             'moderator_notes' => $data['moderator_notes'] ?? $report->moderator_notes,
@@ -282,7 +297,13 @@ class PanelController extends Controller
             $out = fopen('php://output', 'w');
             fputcsv($out, ['When', 'Admin', 'Action', 'Target', 'IP']);
             $this->auditQuery($request)->limit(5000)->get()->each(function (AuditLog $log) use ($out) {
-                fputcsv($out, [$log->created_at, $log->admin->name ?? '', $log->action, trim($log->target_type.' '.$log->target_id), $log->ip_address]);
+                fputcsv($out, [
+                    $log->created_at,
+                    AnalyticsController::safeCsv($log->admin->name ?? ''),
+                    AnalyticsController::safeCsv($log->action),
+                    AnalyticsController::safeCsv(trim($log->target_type.' '.$log->target_id)),
+                    AnalyticsController::safeCsv($log->ip_address),
+                ]);
             });
             fclose($out);
         }, 'audit.csv', ['Content-Type' => 'text/csv']);
@@ -317,7 +338,11 @@ class PanelController extends Controller
             'lift' => ['nullable', 'boolean'],
         ]);
         if ($request->boolean('lift')) {
-            $safety->unban($ban->user, $request->user(), $request->ip());
+            if ($ban->user) {
+                $safety->unban($ban->user, $request->user(), $request->ip());
+            } else {
+                $ban->forceFill(['lifted_at' => now()])->save();
+            }
         } else {
             $safety->reviseBan($ban, $request->user(), now()->addHours((int) ($data['hours'] ?? 24)), $request->ip());
         }
@@ -408,7 +433,12 @@ class PanelController extends Controller
         if ($at >= now()->subHours(12)->getTimestamp()) {
             return null;
         }
-        $request->session()->put('url.intended', url()->previous());
+        $previous = url()->previous();
+        $prevHost = parse_url($previous, PHP_URL_HOST);
+        $intended = ($prevHost && strcasecmp($prevHost, $request->getHost()) === 0)
+            ? $previous
+            : route('admin.dashboard');
+        $request->session()->put('url.intended', $intended);
 
         return redirect()->route('auth.google.stepup');
     }
@@ -417,8 +447,15 @@ class PanelController extends Controller
     {
         $connected = MatchEvent::query()->where('type', MatchEvent::CONNECTED);
         $failed = MatchEvent::query()->where('type', MatchEvent::FAILED);
-        $samples = VideoMatch::query()->where('status', VideoMatch::ENDED)->latest()->limit(100)->get(['created_at', 'updated_at']);
-        $avg = $samples->isEmpty() ? 0 : (int) round($samples->avg(fn (VideoMatch $match) => $match->created_at && $match->updated_at ? $match->updated_at->diffInSeconds($match->created_at) : 0));
+        $samples = VideoMatch::query()
+            ->whereNotNull('connected_at')
+            ->whereNotNull('ended_at')
+            ->latest()
+            ->limit(100)
+            ->get(['connected_at', 'ended_at']);
+        $avg = $samples->isEmpty()
+            ? 0
+            : (int) round($samples->avg(fn (VideoMatch $match) => $match->connected_at->diffInSeconds($match->ended_at, true)));
 
         return [
             'users' => User::query()->count(),
@@ -433,7 +470,7 @@ class PanelController extends Controller
             'active_bans' => User::query()->where('status', User::BANNED)->count(),
             'dau' => AnalyticsEvent::query()->where('created_at', '>=', now()->subDay())->distinct()->count('user_id'),
             'mau' => AnalyticsEvent::query()->where('created_at', '>=', now()->subDays(30))->distinct()->count('user_id'),
-            'registrations' => AnalyticsEvent::query()->where('name', 'registration')->where('created_at', '>=', now()->subDays(30))->count(),
+            'registrations' => AnalyticsEvent::query()->whereIn('name', ['signup_completed', 'registration'])->where('created_at', '>=', now()->subDays(30))->count(),
         ];
     }
 }

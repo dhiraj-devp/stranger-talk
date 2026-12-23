@@ -14,20 +14,24 @@ class SeoBuilder
         $description = $site->default_description;
         $canonical = $site->absolute('/');
         $image = $site->assetAbsolute($site->og_image) ?: $site->assetAbsolute($site->logo);
+        $orgId = $canonical.'#organization';
+        $siteId = $canonical.'#website';
         $graph = [
-            $this->organization($site, $canonical),
+            $this->organization($site, $canonical, $orgId),
             [
                 '@type' => 'WebSite',
+                '@id' => $siteId,
                 'name' => $site->site_name,
                 'url' => $canonical,
                 'description' => $site->organization_description ?: $description,
+                'publisher' => ['@id' => $orgId],
             ],
             [
                 '@type' => 'WebPage',
                 'name' => $title,
                 'url' => $canonical,
                 'description' => $description,
-                'isPartOf' => ['@type' => 'WebSite', 'name' => $site->site_name, 'url' => $canonical],
+                'isPartOf' => ['@id' => $siteId],
             ],
             [
                 '@type' => 'FAQPage',
@@ -85,9 +89,12 @@ class SeoBuilder
             $this->breadcrumbs($site, $crumbs),
         ];
 
+        $isArticle = in_array($content->type, ['post', 'guide'], true);
+        $fullTitle = str_contains($title, $site->site_name) ? $title : $title.' — '.$site->site_name;
+
         return $this->meta(
             $site,
-            str_contains($title, $site->site_name) ? $title : $title.' — '.$site->site_name,
+            $fullTitle,
             $description,
             $canonical,
             $robots,
@@ -101,6 +108,9 @@ class SeoBuilder
             $site->assetAbsolute($content->twitter_image ?: $content->og_image ?: $content->featured_image),
             $prev,
             $next,
+            $isArticle ? 'article' : 'website',
+            $isArticle ? optional($content->published_at)->toAtomString() : null,
+            $isArticle ? optional($content->updated_at)->toAtomString() : null,
         );
     }
 
@@ -154,24 +164,29 @@ class SeoBuilder
         }
         $node = [
             '@type' => $type,
-            'headline' => $title,
             'name' => $title,
             'description' => $description,
             'url' => $canonical,
             'mainEntityOfPage' => $canonical,
             'dateModified' => optional($content->updated_at)->toAtomString(),
-            'publisher' => ['@type' => 'Organization', 'name' => $site->organization_name ?: $site->site_name],
         ];
-        if ($content->published_at) {
-            $node['datePublished'] = $content->published_at->toAtomString();
+        if (in_array($type, ['Article', 'BlogPosting'], true)) {
+            $node['headline'] = $title;
+            $publisher = ['@type' => 'Organization', 'name' => $site->organization_name ?: $site->site_name];
+            $pubLogo = $site->assetAbsolute($site->organization_logo) ?: $site->assetAbsolute($site->logo) ?: $site->faviconUrl();
+            if ($pubLogo) {
+                $publisher['logo'] = ['@type' => 'ImageObject', 'url' => $pubLogo];
+            }
+            $node['publisher'] = $publisher;
+            if ($content->published_at) {
+                $node['datePublished'] = $content->published_at->toAtomString();
+            }
+            $node['author'] = $content->author
+                ? ['@type' => 'Person', 'name' => $content->author->name]
+                : ['@type' => 'Organization', 'name' => $site->organization_name ?: $site->site_name];
         }
         if ($image) {
             $node['image'] = $image;
-        }
-        if ($content->author) {
-            $node['author'] = ['@type' => 'Person', 'name' => $content->author->name];
-        } else {
-            $node['author'] = ['@type' => 'Organization', 'name' => $site->organization_name ?: $site->site_name];
         }
         if ($type === 'FAQPage') {
             $node['mainEntity'] = array_map(fn (array $faq) => [
@@ -192,7 +207,7 @@ class SeoBuilder
         return $node;
     }
 
-    private function organization(SiteSetting $site, string $url): array
+    private function organization(SiteSetting $site, string $url, ?string $id = null): array
     {
         $node = [
             '@type' => 'Organization',
@@ -200,6 +215,9 @@ class SeoBuilder
             'url' => $url,
             'description' => $site->organization_description ?: $site->default_description,
         ];
+        if ($id) {
+            $node['@id'] = $id;
+        }
         $logo = $site->assetAbsolute($site->organization_logo) ?: $site->assetAbsolute($site->logo) ?: $site->faviconUrl();
         if ($logo) {
             $node['logo'] = $logo;
@@ -231,8 +249,15 @@ class SeoBuilder
     private function customGraph(?string $json): array
     {
         $decoded = json_decode((string) $json, true);
+        if (! is_array($decoded)) {
+            return [];
+        }
+        if (isset($decoded['@graph']) && is_array($decoded['@graph'])) {
+            return array_values($decoded['@graph']);
+        }
+        unset($decoded['@context']);
 
-        return is_array($decoded) ? [$decoded] : [];
+        return [$decoded];
     }
 
     private function meta(
@@ -251,6 +276,9 @@ class SeoBuilder
         ?string $twitterImage = null,
         ?string $prev = null,
         ?string $next = null,
+        string $ogType = 'website',
+        ?string $publishedAt = null,
+        ?string $modifiedAt = null,
     ): SeoMeta {
         $payload = ['@context' => 'https://schema.org', '@graph' => array_values($graph)];
 
@@ -269,6 +297,9 @@ class SeoBuilder
             $breadcrumbs,
             $prev,
             $next,
+            $ogType,
+            $publishedAt,
+            $modifiedAt,
         );
     }
 }

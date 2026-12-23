@@ -19,5 +19,8 @@ class SeoMeta
         public array $breadcrumbs = [],
         public ?string $prev = null,
         public ?string $next = null,
+        public string $ogType = 'website',
+        public ?string $publishedAt = null,
+        public ?string $modifiedAt = null,
     ) {}
 }

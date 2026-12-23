@@ -29,10 +29,22 @@ class ProfileController extends Controller
 
     public function storeSetup(Request $request): RedirectResponse
     {
-        $data = $this->profileData($request);
+        $data = $request->validate([
+            'gender' => ['required', Rule::in(User::GENDERS)],
+            'country_code' => ['required', Rule::in(array_keys(Countries::all()))],
+            'confirm_age' => ['accepted'],
+            'accept_terms' => ['accepted'],
+        ], [
+            'confirm_age.accepted' => 'You must confirm that you are 18 or older to use Koko Meet.',
+            'accept_terms.accepted' => 'You must accept the Terms of Service and Community Guidelines.',
+        ]);
+
+        $now = now();
         $request->user()->forceFill([
             'gender' => $data['gender'],
             'country_code' => $data['country_code'],
+            'age_confirmed_at' => $now,
+            'terms_accepted_at' => $now,
         ])->save();
 
         MatchPreference::query()->firstOrCreate(
@@ -56,7 +68,7 @@ class ProfileController extends Controller
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'avatar' => ['nullable', 'string', 'max:2048', 'starts_with:https://'],
+            'avatar' => ['nullable', 'string', 'max:2048', 'url:https'],
             'gender' => ['required', Rule::in(User::GENDERS)],
             'country_code' => ['required', Rule::in(array_keys(Countries::all()))],
             'gender_preference' => ['required', Rule::in(MatchPreference::GENDERS)],

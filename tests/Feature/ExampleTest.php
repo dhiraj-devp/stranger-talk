@@ -19,6 +19,8 @@ class ExampleTest extends TestCase
 
     public function test_unexpected_errors_hide_internal_details(): void
     {
+        config(['app.debug' => false]);
+
         $this->get('/__exception')
             ->assertStatus(500)
             ->assertSee('Something went wrong')

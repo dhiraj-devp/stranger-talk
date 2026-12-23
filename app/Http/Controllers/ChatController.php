@@ -90,6 +90,7 @@ class ChatController extends Controller
                 $query->where(fn ($query) => $query->where('user_one_id', $user->id)->where('user_one_token', $token))
                     ->orWhere(fn ($query) => $query->where('user_two_id', $user->id)->where('user_two_token', $token));
             })
+            ->latest('id')
             ->first();
 
         abort_if(! $match, 404);

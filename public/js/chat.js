@@ -112,6 +112,10 @@
         const ticket = generation;
         const current = token;
         if (!live || !current) return;
+        if (document.visibilityState === 'hidden') {
+            if (ticket === generation && live) timer = setTimeout(pull, 2500);
+            return;
+        }
         try {
             const response = await fetch('/match/messages?token=' + encodeURIComponent(current) + '&after=' + after, {
                 headers: { Accept: 'application/json' },
@@ -141,7 +145,7 @@
                 errorEl.textContent = 'Messages are not updating. The video call is unchanged.';
             }
         }
-        if (ticket === generation && live) timer = setTimeout(pull, 1000);
+        if (ticket === generation && live) timer = setTimeout(pull, 2500);
     }
 
     form.addEventListener('submit', async (event) => {
@@ -214,6 +218,13 @@
             if (button) button.click();
         });
     }
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && live && token) {
+            clearTimeout(timer);
+            pull();
+        }
+    });
 
     document.addEventListener('koko:match', (event) => {
         const detail = event.detail || {};

@@ -32,7 +32,7 @@ Route::get('/terms', [PageController::class, 'terms'])->name('terms');
 Route::get('/guidelines', [PageController::class, 'guidelines'])->name('guidelines');
 Route::redirect('/community-guidelines', '/guidelines', 301);
 Route::get('/health', HealthController::class)->name('health');
-Route::post('/analytics/pulse', [\App\Http\Controllers\AnalyticsController::class, 'pulse'])->name('analytics.pulse');
+Route::post('/analytics/pulse', [\App\Http\Controllers\AnalyticsController::class, 'pulse'])->middleware('throttle:pulse')->name('analytics.pulse');
 Route::get('/sitemap.xml', SitemapController::class)->name('sitemap');
 Route::get('/robots.txt', RobotsController::class)->name('robots');
 Route::get('/site.webmanifest', ManifestController::class)->name('manifest');
@@ -58,7 +58,8 @@ Route::middleware('auth')->group(function () {
 });
 
 Route::middleware(['auth', 'active'])->group(function () {
-    Route::get('/auth/google/step-up', [GoogleAuthController::class, 'stepUp'])->name('auth.google.stepup');
+    Route::get('/auth/google/step-up', [GoogleAuthController::class, 'stepUp'])->middleware('throttle:google')->name('auth.google.stepup');
+    Route::get('/auth/google/step-up/callback', [GoogleAuthController::class, 'stepUpCallback'])->middleware('throttle:google')->name('auth.google.stepup.callback');
     Route::get('/profile/setup', [ProfileController::class, 'setup'])->name('profile.setup');
     Route::post('/profile/setup', [ProfileController::class, 'storeSetup'])->name('profile.setup.store');
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
@@ -87,7 +88,7 @@ Route::middleware(['auth', 'active', 'profile'])->group(function () {
     Route::post('/match/next', [MatchController::class, 'next'])->middleware('throttle:next')->name('match.next');
     Route::post('/match/end', [MatchController::class, 'end'])->name('match.end');
     Route::post('/match/leave', [MatchController::class, 'leave'])->name('match.leave');
-    Route::get('/match/messages', [ChatController::class, 'index'])->middleware('throttle:chat')->name('match.messages');
+    Route::get('/match/messages', [ChatController::class, 'index'])->middleware('throttle:chat_read')->name('match.messages');
     Route::post('/match/messages', [ChatController::class, 'store'])->middleware('throttle:chat')->name('match.messages.store');
     Route::post('/match/report', [SafetyController::class, 'report'])->middleware('throttle:reports')->name('match.report');
     Route::post('/match/block', [SafetyController::class, 'block'])->middleware('throttle:blocks')->name('match.block');

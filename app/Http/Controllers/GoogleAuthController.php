@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\AnalyticsRecorder;
 use App\Services\GoogleAccountService;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Laravel\Socialite\Facades\Socialite;
@@ -31,7 +32,39 @@ class GoogleAuthController extends Controller
             return back()->withErrors(['google' => 'Google sign-in is not configured yet.']);
         }
 
-        return Socialite::driver('google')->scopes(['openid', 'profile', 'email'])->redirect();
+        $redirectUri = route('auth.google.stepup.callback');
+
+        return Socialite::driver('google')
+            ->redirectUrl($redirectUri)
+            ->with(['prompt' => 'login'])
+            ->scopes(['openid', 'profile', 'email'])
+            ->redirect();
+    }
+
+    public function stepUpCallback(Request $request): RedirectResponse
+    {
+        try {
+            $google = Socialite::driver('google')
+                ->redirectUrl(route('auth.google.stepup.callback'))
+                ->user();
+        } catch (\Throwable) {
+            Log::warning('Google step-up verification failed.');
+
+            return redirect()->route('admin.dashboard')->withErrors([
+                'google' => 'Google verification was cancelled or could not be completed.',
+            ]);
+        }
+
+        $user = $request->user();
+        if (! $user || ($user->google_id && ! hash_equals((string) $user->google_id, (string) $google->getId()))) {
+            return redirect()->route('admin.dashboard')->withErrors([
+                'google' => 'Verification must use the same Google account linked to your admin profile.',
+            ]);
+        }
+
+        $request->session()->put('google_authenticated_at', now()->getTimestamp());
+
+        return redirect()->intended(route('admin.dashboard'))->with('status', 'Identity verified.');
     }
 
     public function callback(GoogleAccountService $accounts): RedirectResponse
@@ -41,7 +74,7 @@ class GoogleAuthController extends Controller
             $user = $accounts->authenticate($google);
         } catch (RuntimeException $e) {
             return redirect()->route('login')->withErrors(['google' => $e->getMessage()]);
-        } catch (\Throwable $e) {
+        } catch (\Throwable) {
             Log::warning('Google sign-in failed.');
 
             return redirect()->route('login')->withErrors([
@@ -49,7 +82,16 @@ class GoogleAuthController extends Controller
             ]);
         }
 
-        Auth::login($user, true);
+        // Preserve ban state — never overwrite banned status on re-login.
+        if ($user->isBanned()) {
+            Auth::login($user, false);
+            request()->session()->regenerate();
+
+            return redirect()->route('banned');
+        }
+
+        $remember = $user->staffRole() === 'member';
+        Auth::login($user, $remember);
         request()->session()->regenerate();
         $user->forceFill(['status' => 'active', 'last_seen_at' => now()])->save();
         request()->session()->put('google_authenticated_at', now()->getTimestamp());

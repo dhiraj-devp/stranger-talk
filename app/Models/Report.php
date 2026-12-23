@@ -18,6 +18,7 @@ class Report extends Model
     public const REASONS = [
         'harassment',
         'nudity',
+        'underage',
         'spam',
         'abuse',
         'suspicious',

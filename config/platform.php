@@ -17,6 +17,9 @@ return [
         'signal' => (int) env('LIMIT_SIGNAL', 600),
         'google' => (int) env('LIMIT_GOOGLE', 10),
         'chat' => (int) env('LIMIT_CHAT', 30),
+        'chat_read' => (int) env('LIMIT_CHAT_READ', 120),
+        'pulse' => (int) env('LIMIT_PULSE', 30),
+        'api' => (int) env('LIMIT_API', 120),
     ],
 
     'retention' => [

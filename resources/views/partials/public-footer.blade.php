@@ -8,8 +8,10 @@
         <nav aria-label="Product">
             <p>Product</p>
             <a href="/random-video-chat">Random Video Chat</a>
+            <a href="/free-video-chat">Free Video Chat</a>
             <a href="/one-to-one-video-chat">One-to-One Video Chat</a>
             <a href="/talk-to-strangers">Talk to Strangers</a>
+            <a href="/talk-to-girls-online">Talk to Girls Online</a>
             <a href="/meet-new-people-online">Meet New People</a>
             <a href="/features">Features</a>
         </nav>
@@ -17,12 +19,15 @@
             <p>Explore</p>
             <a href="{{ route('tools.starters') }}">Conversation Starters</a>
             <a href="{{ route('tools.questions') }}">Random Question Generator</a>
+            <a href="{{ route('tools.rather') }}">Would You Rather</a>
+            <a href="{{ route('tools.topics') }}">Random Topic Generator</a>
             <a href="{{ route('blog') }}">Blog</a>
             <a href="{{ route('guides') }}">Guides</a>
         </nav>
         <nav aria-label="Safety">
             <p>Safety</p>
             <a href="/safety">Safety Center</a>
+            <a href="/help">Camera &amp; Mic Help</a>
             <a href="{{ route('guidelines') }}">Community Guidelines</a>
             <a href="{{ route('privacy') }}">Privacy Policy</a>
         </nav>

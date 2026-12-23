@@ -20,7 +20,7 @@ class GrantAdmin extends Command
             return self::FAILURE;
         }
 
-        $user->forceFill(['is_admin' => true])->save();
+        $user->forceFill(['is_admin' => true, 'role' => 'admin'])->save();
         $this->info('Admin access granted.');
 
         return self::SUCCESS;

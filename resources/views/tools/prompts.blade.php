@@ -31,7 +31,14 @@
             @endforeach
             <p>Matches on Koko Meet are random. These ideas do not choose who you meet, and they do not guarantee a language, city, or gender.</p>
             <p><a class="btn btn-primary" href="{{ route('login') }}">Start Random Video Chat</a></p>
-            <p class="link-row"><a href="{{ $cta }}">Related page</a><a href="/safety">Safety Center</a><a href="{{ route('tools.starters') }}">Conversation starters</a></p>
+            <p class="link-row">
+                <a href="{{ $cta }}">{{ $ctaLabel ?? 'Explore video chat' }}</a>
+                <a href="{{ route('tools.starters') }}">Conversation Starters</a>
+                <a href="{{ route('tools.questions') }}">Random Questions</a>
+                <a href="{{ route('tools.rather') }}">Would You Rather</a>
+                <a href="{{ route('tools.topics') }}">Random Topics</a>
+                <a href="/safety">Safety Center</a>
+            </p>
         </article>
         <script type="application/json" id="prompt-data">@json($payload)</script>
     </main>

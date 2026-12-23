@@ -9,6 +9,8 @@ use App\Models\Report;
 use App\Models\User;
 use App\Models\VideoMatch;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class SafetyService
 {
@@ -55,7 +57,14 @@ class SafetyService
             'status' => User::BANNED,
             'banned_until' => $until,
             'ban_reason' => $reason,
+            'remember_token' => Str::random(60),
         ])->save();
+
+        // Immediately revoke active API tokens and database sessions.
+        $user->tokens()->delete();
+        if (config('session.driver') === 'database') {
+            DB::table('sessions')->where('user_id', $user->id)->delete();
+        }
 
         Ban::query()->create([
             'user_id' => $user->id,
@@ -69,8 +78,10 @@ class SafetyService
         VideoMatch::query()->active()->forUser($user->id)->update([
             'status' => VideoMatch::ENDED,
             'end_reason' => 'end',
+            'ended_at' => now(),
             'updated_at' => now(),
         ]);
+        app(PresenceService::class)->touch($user->id, 'banned');
 
         AuditLog::write($admin, 'ban', $user, [
             'permanent' => $until === null,

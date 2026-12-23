@@ -23,13 +23,18 @@
                 <div class="menu-panel">
                     <a href="{{ route('profile.edit') }}">Profile</a>
                     <a href="{{ route('profile.edit') }}#preferences">Preferences</a>
+                    <a href="{{ route('blocks') }}">Blocked Users</a>
                     <a href="{{ route('guidelines') }}">Community Guidelines</a>
-                    @if (auth()->user()->is_admin)
+                    @if (auth()->user()->staffRole() !== 'member')
                         <a href="{{ route('admin.dashboard') }}">Admin</a>
                     @endif
                     <form method="POST" action="{{ route('logout') }}">
                         @csrf
                         <button type="submit">Logout</button>
+                    </form>
+                    <form method="POST" action="{{ route('logout.all') }}">
+                        @csrf
+                        <button type="submit">Sign out all devices</button>
                     </form>
                 </div>
             </details>
