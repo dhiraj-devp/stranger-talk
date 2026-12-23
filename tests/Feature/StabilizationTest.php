@@ -621,4 +621,77 @@ class StabilizationTest extends TestCase
         $this->assertSame(3, AnalyticsEvent::query()->count());
         $this->assertSame(7, DB::table('jobs')->count());
     }
+
+    public function test_uninitialized_legacy_typed_properties_work_in_backfill_and_worker(): void
+    {
+        $ts = Carbon::parse('2026-09-29 14:22:00', 'UTC');
+
+        // Craft an authentic pre-upgrade serialized RecordAnalytics object
+        // that omits the newly added $occurredAt and $idempotencyKey properties.
+        $legacySerialized = 'O:24:"App\\Jobs\\RecordAnalytics":3:{'
+            .'s:6:"userId";N;'
+            .'s:4:"name";s:16:"signup_completed";'
+            .'s:4:"meta";a:1:{s:4:"path";s:12:"/auth/google";}'
+            .'}';
+
+        $jobId = DB::table('jobs')->insertGetId([
+            'queue' => 'default',
+            'payload' => json_encode([
+                'displayName' => RecordAnalytics::class,
+                'job' => 'Illuminate\\Queue\\CallQueuedHandler@call',
+                'data' => ['commandName' => RecordAnalytics::class, 'command' => $legacySerialized],
+            ]),
+            'attempts' => 0,
+            'reserved_at' => null,
+            'available_at' => $ts->getTimestamp(),
+            'created_at' => $ts->getTimestamp(),
+        ]);
+
+        // 1. Backfill handles uninitialized typed properties without throwing and preserves timestamp.
+        $this->artisan('analytics:backfill-jobs')->assertSuccessful();
+        $this->assertSame(1, AnalyticsEvent::query()->count());
+        $event = AnalyticsEvent::query()->first();
+        $this->assertSame('job:'.$jobId, $event->idempotency_key);
+        $this->assertSame('signup_completed', $event->name);
+        $this->assertSame('2026-09-29 14:22:00', $event->created_at->utc()->format('Y-m-d H:i:s'));
+
+        // 2. Worker execution of the same legacy uninitialized job does not throw or duplicate.
+        $unserialized = unserialize($legacySerialized, ['allowed_classes' => [RecordAnalytics::class]]);
+        $this->assertInstanceOf(RecordAnalytics::class, $unserialized);
+        $this->assertFalse(isset($unserialized->occurredAt));
+        $this->assertFalse(isset($unserialized->idempotencyKey));
+
+        $fakeQueueJob = \Mockery::mock(\Illuminate\Contracts\Queue\Job::class);
+        $fakeQueueJob->shouldReceive('getJobId')->andReturn($jobId);
+        $unserialized->setJob($fakeQueueJob);
+        $unserialized->handle();
+
+        $this->assertSame(1, AnalyticsEvent::query()->count());
+        $this->assertSame('2026-09-29 14:22:00', AnalyticsEvent::query()->first()->created_at->utc()->format('Y-m-d H:i:s'));
+
+        // 3. Direct worker run on a fresh uninitialized legacy job also succeeds and preserves jobs.created_at.
+        $ts2 = Carbon::parse('2026-10-02 07:45:00', 'UTC');
+        $jobId2 = DB::table('jobs')->insertGetId([
+            'queue' => 'default',
+            'payload' => json_encode([
+                'displayName' => RecordAnalytics::class,
+                'job' => 'Illuminate\\Queue\\CallQueuedHandler@call',
+                'data' => ['commandName' => RecordAnalytics::class, 'command' => $legacySerialized],
+            ]),
+            'attempts' => 0,
+            'reserved_at' => null,
+            'available_at' => $ts2->getTimestamp(),
+            'created_at' => $ts2->getTimestamp(),
+        ]);
+        $unserialized2 = unserialize($legacySerialized, ['allowed_classes' => [RecordAnalytics::class]]);
+        $fakeQueueJob2 = \Mockery::mock(\Illuminate\Contracts\Queue\Job::class);
+        $fakeQueueJob2->shouldReceive('getJobId')->andReturn($jobId2);
+        $unserialized2->setJob($fakeQueueJob2);
+        $unserialized2->handle();
+
+        $event2 = AnalyticsEvent::query()->where('idempotency_key', 'job:'.$jobId2)->first();
+        $this->assertNotNull($event2);
+        $this->assertSame('2026-10-02 07:45:00', $event2->created_at->utc()->format('Y-m-d H:i:s'));
+        $this->assertSame(2, AnalyticsEvent::query()->count());
+    }
 }

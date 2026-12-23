@@ -44,6 +44,7 @@ class BackfillAnalyticsJobs extends Command
 
         while (true) {
             $limit = $maxJobs > 0 ? min($chunk, $maxJobs - $inspected) : $chunk;
+
             if ($limit <= 0) {
                 break;
             }
@@ -69,21 +70,19 @@ class BackfillAnalyticsJobs extends Command
                 $lastId = (int) $row->id;
 
                 $decoded = $this->decodeAnalyticsRow($row);
+
                 if ($decoded === null) {
                     $malformed++;
-
                     continue;
                 }
 
                 if ($decoded['skip'] ?? false) {
                     $skippedNonAnalytics++;
-
                     continue;
                 }
 
                 if ($skipLanding && $decoded['name'] === 'landing_page_view') {
                     $skippedLanding++;
-
                     continue;
                 }
 
@@ -92,15 +91,23 @@ class BackfillAnalyticsJobs extends Command
 
                 if (isset($batchKeys[$key])) {
                     $batchInDuplicates++;
-
                     continue;
                 }
 
                 $batchKeys[$key] = true;
-                $eventCounts[$decoded['name']] = ($eventCounts[$decoded['name']] ?? 0) + 1;
+
+                $eventCounts[$decoded['name']] =
+                    ($eventCounts[$decoded['name']] ?? 0) + 1;
+
                 $dateStr = $decoded['created_at']->toDateString();
-                $minDate = $minDate === null || $dateStr < $minDate ? $dateStr : $minDate;
-                $maxDate = $maxDate === null || $dateStr > $maxDate ? $dateStr : $maxDate;
+
+                $minDate = $minDate === null || $dateStr < $minDate
+                    ? $dateStr
+                    : $minDate;
+
+                $maxDate = $maxDate === null || $dateStr > $maxDate
+                    ? $dateStr
+                    : $maxDate;
 
                 $batch[] = [
                     'user_id' => $decoded['user_id'],
@@ -115,6 +122,7 @@ class BackfillAnalyticsJobs extends Command
 
             if ($batch !== []) {
                 $keys = array_keys($batchKeys);
+
                 $existingKeys = DB::table('analytics_events')
                     ->whereIn('idempotency_key', $keys)
                     ->pluck('idempotency_key')
@@ -131,8 +139,14 @@ class BackfillAnalyticsJobs extends Command
                         }
                     }
                 } else {
-                    DB::transaction(function () use ($batch, $existingKeys, &$inserted, &$alreadyProcessed) {
-                        $affected = DB::table('analytics_events')->insertOrIgnore($batch);
+                    DB::transaction(function () use (
+                        $batch,
+                        &$inserted,
+                        &$alreadyProcessed
+                    ) {
+                        $affected = DB::table('analytics_events')
+                            ->insertOrIgnore($batch);
+
                         $inserted += $affected;
                         $alreadyProcessed += max(0, count($batch) - $affected);
                     });
@@ -140,7 +154,12 @@ class BackfillAnalyticsJobs extends Command
             }
         }
 
-        $this->info($dryRun ? 'Backfill DRY RUN complete (no records written, jobs untouched).' : 'Backfill complete (jobs table untouched).');
+        $this->info(
+            $dryRun
+                ? 'Backfill DRY RUN complete (no records written, jobs untouched).'
+                : 'Backfill complete (jobs table untouched).'
+        );
+
         $this->table(['Metric', 'Value'], [
             ['Total inspected', $inspected],
             ['Eligible analytics jobs', $eligible],
@@ -157,11 +176,15 @@ class BackfillAnalyticsJobs extends Command
 
         if ($eventCounts !== []) {
             arsort($eventCounts);
-            $this->table(['Event Name', 'Count'], array_map(
-                fn (string $name, int $count) => [$name, $count],
-                array_keys($eventCounts),
-                array_values($eventCounts),
-            ));
+
+            $this->table(
+                ['Event Name', 'Count'],
+                array_map(
+                    fn (string $name, int $count) => [$name, $count],
+                    array_keys($eventCounts),
+                    array_values($eventCounts),
+                ),
+            );
         }
 
         return $malformed > 0 ? self::FAILURE : self::SUCCESS;
@@ -173,22 +196,28 @@ class BackfillAnalyticsJobs extends Command
     private function decodeAnalyticsRow(object $row): ?array
     {
         $payload = json_decode((string) $row->payload, true);
+
         if (! is_array($payload)) {
             return null;
         }
 
         $displayName = $payload['displayName'] ?? '';
+
         if ($displayName !== RecordAnalytics::class) {
             return ['skip' => true];
         }
 
         $serialized = $payload['data']['command'] ?? null;
+
         if (! is_string($serialized) || $serialized === '') {
             return null;
         }
 
         try {
-            $job = @unserialize($serialized, ['allowed_classes' => [RecordAnalytics::class]]);
+            $job = @unserialize(
+                $serialized,
+                ['allowed_classes' => [RecordAnalytics::class]]
+            );
         } catch (\Throwable) {
             return null;
         }
@@ -198,23 +227,44 @@ class BackfillAnalyticsJobs extends Command
         }
 
         $name = mb_substr($job->name, 0, 40);
+
         if ($name === '') {
             return null;
         }
 
-        $rawCreatedAt = is_numeric($row->created_at) ? (int) $row->created_at : 0;
-        $createdAt = $job->occurredAt
-            ? $job->resolveTimestamp()
-            : ($rawCreatedAt > 0 ? Carbon::createFromTimestampUTC($rawCreatedAt) : now()->utc());
+        $rawCreatedAt = is_numeric($row->created_at)
+            ? (int) $row->created_at
+            : 0;
 
-        $key = $job->idempotencyKey
-            ? mb_substr($job->idempotencyKey, 0, 64)
+        // Older serialized jobs may not contain these typed properties.
+        $occurredAt = isset($job->occurredAt)
+            ? $job->occurredAt
+            : null;
+
+        $createdAt = is_string($occurredAt) && $occurredAt !== ''
+            ? $job->resolveTimestamp()
+            : (
+                $rawCreatedAt > 0
+                    ? Carbon::createFromTimestampUTC($rawCreatedAt)
+                    : now()->utc()
+            );
+
+        $idempotencyKey = isset($job->idempotencyKey)
+            ? $job->idempotencyKey
+            : null;
+
+        $key = $idempotencyKey
+            ? mb_substr($idempotencyKey, 0, 64)
             : 'job:'.$row->id;
 
         return [
-            'user_id' => $job->userId !== null ? (int) $job->userId : null,
+            'user_id' => $job->userId !== null
+                ? (int) $job->userId
+                : null,
             'name' => $name,
-            'meta' => $job->meta === [] ? null : json_encode($job->meta),
+            'meta' => $job->meta === []
+                ? null
+                : json_encode($job->meta),
             'idempotency_key' => $key,
             'created_at' => $createdAt,
         ];

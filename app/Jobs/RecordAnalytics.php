@@ -24,15 +24,17 @@ class RecordAnalytics implements ShouldQueue
     public function handle(): void
     {
         $jobId = $this->resolveQueueJobId();
-        $idempotencyKey = $this->idempotencyKey
-            ? mb_substr($this->idempotencyKey, 0, 64)
+        $rawKey = isset($this->idempotencyKey) ? $this->idempotencyKey : null;
+        $idempotencyKey = (is_string($rawKey) && $rawKey !== '')
+            ? mb_substr($rawKey, 0, 64)
             : ($jobId !== null ? 'job:'.$jobId : null);
 
+        $meta = isset($this->meta) && is_array($this->meta) ? $this->meta : [];
         $timestamp = $this->resolveTimestamp($jobId);
         $row = [
             'user_id' => $this->userId,
             'name' => mb_substr($this->name, 0, 40),
-            'meta' => $this->meta === [] ? null : json_encode($this->meta),
+            'meta' => $meta === [] ? null : json_encode($meta),
             'idempotency_key' => $idempotencyKey,
             'created_at' => $timestamp,
         ];
@@ -46,7 +48,7 @@ class RecordAnalytics implements ShouldQueue
         AnalyticsEvent::query()->create([
             'user_id' => $row['user_id'],
             'name' => $row['name'],
-            'meta' => $this->meta === [] ? null : $this->meta,
+            'meta' => $meta === [] ? null : $meta,
             'idempotency_key' => null,
             'created_at' => $timestamp,
         ]);
@@ -54,9 +56,10 @@ class RecordAnalytics implements ShouldQueue
 
     public function resolveTimestamp(int|string|null $jobId = null): Carbon
     {
-        if (is_string($this->occurredAt) && $this->occurredAt !== '') {
+        $occurredAt = isset($this->occurredAt) ? $this->occurredAt : null;
+        if (is_string($occurredAt) && $occurredAt !== '') {
             try {
-                return Carbon::parse($this->occurredAt)->utc();
+                return Carbon::parse($occurredAt)->utc();
             } catch (\Throwable) {
                 return now()->utc();
             }
