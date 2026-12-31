@@ -1,0 +1,1561 @@
+/* ==========================================================================
+   KokoMeet — Editorial Social Discovery (Homepage Design System)
+   Scoped to body.km-landing so shared app/legal/blog pages remain untouched.
+   ========================================================================== */
+
+body.km-landing {
+    color-scheme: light;
+    --km-ivory: #f6f3ec;
+    --km-paper: #fcfbf8;
+    --km-stone: #ede9df;
+    --km-ink: #0e1015;
+    --km-ink-deep: #090b0f;
+    --km-ink-soft: #171a22;
+    --km-ink-card: #13161d;
+    --km-slate: #4f5562;
+    --km-slate-light: #a2a8b5;
+    --km-blue: #1f51ff;
+    --km-blue-hover: #153ed1;
+    --km-blue-soft: #e9efff;
+    --km-green: #16a34a;
+    --km-red: #d92d20;
+    --km-line: rgba(14, 16, 21, 0.12);
+    --km-line-strong: rgba(14, 16, 21, 0.22);
+    --km-line-dark: rgba(255, 255, 255, 0.12);
+    --km-line-dark-strong: rgba(255, 255, 255, 0.22);
+    --km-sans: "Segoe UI Variable Display", "SF Pro Display", "Helvetica Neue", Inter, system-ui, -apple-system, sans-serif;
+    --km-serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+    --km-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+    --km-max: 1320px;
+    --km-gutter: clamp(20px, 4vw, 48px);
+
+    margin: 0;
+    background: var(--km-ivory);
+    color: var(--km-ink);
+    font-family: var(--km-sans);
+    font-size: 16px;
+    line-height: 1.55;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+}
+
+.km-landing *, .km-landing *::before, .km-landing *::after {
+    box-sizing: border-box;
+}
+
+.km-landing :focus-visible {
+    outline: 2px solid var(--km-blue);
+    outline-offset: 3px;
+}
+
+.km-wrap {
+    width: min(var(--km-max), calc(100% - (var(--km-gutter) * 2)));
+    margin: 0 auto;
+}
+
+/* --------------------------------------------------------------------------
+   Navigation (Warm Ivory header paired with light hero)
+   -------------------------------------------------------------------------- */
+body.km-landing .nav {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    height: 68px;
+    padding: 0 var(--km-gutter);
+    gap: 24px;
+    background: rgba(246, 243, 236, 0.92);
+    border-bottom: 1px solid var(--km-line);
+    backdrop-filter: blur(14px);
+}
+
+body.km-landing .mark {
+    display: none;
+}
+
+body.km-landing .nav .brand {
+    color: var(--km-ink);
+    font-size: 1.12rem;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    padding-right: 12px;
+}
+
+body.km-landing .nav .brand img {
+    height: 28px;
+}
+
+body.km-landing .nav-links {
+    flex: 1;
+    gap: 28px;
+    justify-content: center;
+}
+
+body.km-landing .nav-links a {
+    color: var(--km-slate);
+    font-size: 0.9rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    position: relative;
+    padding: 4px 0;
+    transition: color 150ms ease;
+}
+
+body.km-landing .nav-links a::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 1.5px;
+    background: var(--km-ink);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 180ms ease;
+}
+
+body.km-landing .nav-links a:hover {
+    color: var(--km-ink);
+}
+
+body.km-landing .nav-links a:hover::after {
+    transform: scaleX(1);
+}
+
+body.km-landing .nav-actions {
+    gap: 18px;
+}
+
+body.km-landing .nav-signin {
+    color: var(--km-ink);
+    font-size: 0.9rem;
+    font-weight: 500;
+    padding: 4px 0;
+}
+
+body.km-landing .nav-signin:hover {
+    color: var(--km-blue);
+}
+
+body.km-landing .nav .btn-primary,
+.km-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 46px;
+    padding: 0 22px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: var(--km-blue);
+    color: #fff;
+    font-family: var(--km-sans);
+    font-size: 0.92rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 160ms ease, transform 160ms ease;
+}
+
+body.km-landing .nav .btn-primary {
+    min-height: 40px;
+    padding: 0 18px;
+    font-size: 0.87rem;
+}
+
+body.km-landing .nav .btn-primary:hover,
+.km-btn-primary:hover {
+    background: var(--km-blue-hover);
+    transform: translateY(-1px);
+    text-decoration: none;
+}
+
+.km-btn-dark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 0 26px;
+    border-radius: 8px;
+    background: var(--km-blue);
+    color: #fff;
+    font-size: 0.96rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+    transition: background 160ms ease, transform 160ms ease;
+}
+
+.km-btn-dark:hover {
+    background: #3362ff;
+    transform: translateY(-1px);
+}
+
+.km-link-arrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 46px;
+    color: var(--km-ink);
+    font-size: 0.93rem;
+    font-weight: 600;
+    text-decoration: none;
+    border-bottom: 1.5px solid var(--km-line-strong);
+    transition: border-color 150ms ease, color 150ms ease;
+}
+
+.km-link-arrow:hover {
+    color: var(--km-blue);
+    border-bottom-color: var(--km-blue);
+}
+
+body.km-landing .nav-menu summary {
+    border-color: var(--km-line-strong);
+    color: var(--km-ink);
+    background: transparent;
+    border-radius: 8px;
+}
+
+body.km-landing .nav-menu div {
+    background: var(--km-paper);
+    border: 1px solid var(--km-line);
+    box-shadow: 0 18px 40px rgba(14, 16, 21, 0.12);
+    border-radius: 10px;
+}
+
+body.km-landing .nav-menu a {
+    color: var(--km-ink);
+    font-size: 0.92rem;
+    font-weight: 500;
+}
+
+body.km-landing .nav-menu a:hover {
+    background: var(--km-stone);
+}
+
+body.km-landing .nav-menu .fine {
+    color: var(--km-slate);
+    padding: 8px 12px 2px;
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-family: var(--km-mono);
+}
+
+/* --------------------------------------------------------------------------
+   Shared Editorial Typography Helpers
+   -------------------------------------------------------------------------- */
+.km-kicker {
+    margin: 0 0 16px;
+    font-family: var(--km-mono);
+    font-size: 0.76rem;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--km-slate);
+}
+
+.km-kicker--light {
+    color: var(--km-slate-light);
+}
+
+.km-h2 em {
+    font-family: var(--km-serif);
+    font-style: italic;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+}
+
+.km-h2 {
+    margin: 0;
+    font-size: clamp(2rem, 3.6vw, 3.25rem);
+    font-weight: 670;
+    line-height: 1.08;
+    letter-spacing: -0.04em;
+    color: var(--km-ink);
+}
+
+.km-h2--light {
+    color: #f6f4ef;
+}
+
+.km-h3 {
+    margin: 0 0 8px;
+    font-size: 1.15rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+}
+
+.km-muted {
+    color: var(--km-slate);
+}
+
+.km-muted--light {
+    color: var(--km-slate-light);
+}
+
+/* --------------------------------------------------------------------------
+   A. Hero — Art-Directed Editorial Spread on Warm Ivory
+   -------------------------------------------------------------------------- */
+.km-hero {
+    padding: clamp(42px, 6vw, 78px) 0 clamp(52px, 6.5vw, 84px);
+    background: var(--km-ivory);
+    color: var(--km-ink);
+}
+
+.km-hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+    gap: clamp(32px, 4.8vw, 68px);
+    align-items: center;
+}
+
+.km-hero-copy {
+    min-width: 0;
+    max-width: 39rem;
+}
+
+.km-hero-seo-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 24px;
+    font-family: var(--km-mono);
+    font-size: 0.71rem;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--km-slate);
+}
+
+.km-hero-seo-label::before {
+    content: "";
+    width: 22px;
+    height: 1.5px;
+    background: var(--km-blue);
+    flex: none;
+}
+
+.km-display {
+    margin: 0;
+    font-size: clamp(2.4rem, 4.35vw, 4.3rem);
+    font-weight: 680;
+    line-height: 1.03;
+    letter-spacing: -0.044em;
+    color: var(--km-ink);
+}
+
+.km-display .km-line {
+    display: block;
+}
+
+.km-display em {
+    font-family: var(--km-serif);
+    font-style: italic;
+    font-weight: 400;
+    letter-spacing: -0.015em;
+    color: var(--km-ink);
+}
+
+.km-hero-tagline {
+    margin: 18px 0 0;
+    font-family: var(--km-serif);
+    font-style: italic;
+    font-weight: 400;
+    font-size: clamp(1.24rem, 1.75vw, 1.58rem);
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    color: var(--km-blue);
+}
+
+.km-hero-lead {
+    margin: 20px 0 0;
+    max-width: 31rem;
+    font-size: clamp(0.98rem, 1.15vw, 1.08rem);
+    line-height: 1.62;
+    color: var(--km-slate);
+}
+
+.km-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 24px;
+    margin-top: 30px;
+}
+
+.km-link-arrow .km-arrow {
+    display: inline-block;
+    transition: transform 160ms ease;
+}
+
+.km-link-arrow:hover .km-arrow {
+    transform: translateX(3px);
+}
+
+.km-hero-trust {
+    margin: 30px 0 0;
+    padding: 16px 0 0;
+    border-top: 1px solid var(--km-line);
+    font-family: var(--km-mono);
+    font-size: 0.74rem;
+    letter-spacing: 0.01em;
+    color: var(--km-ink);
+}
+
+.km-hero-trust span {
+    color: var(--km-blue);
+    padding: 0 6px;
+}
+
+.km-hero-disclaimer {
+    margin: 10px 0 0;
+    max-width: 33rem;
+    font-size: 0.74rem;
+    line-height: 1.48;
+    color: #707684;
+}
+
+/* --------------------------------------------------------------------------
+   B. Product Interface Showcase (Refined Browser + Room UI)
+   -------------------------------------------------------------------------- */
+.km-stage {
+    min-width: 0;
+}
+
+.km-room-frame {
+    background: #0f1117;
+    border: 1px solid rgba(14, 16, 21, 0.24);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.06) inset,
+        0 2px 6px rgba(14, 16, 21, 0.06),
+        0 30px 64px -22px rgba(14, 16, 21, 0.3);
+    color: #f3f4f6;
+}
+
+.km-room-chrome {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: 36px;
+    padding: 0 14px;
+    background: #151821;
+    border-bottom: 1px solid var(--km-line-dark);
+}
+
+.km-chrome-dots {
+    display: inline-flex;
+    gap: 5px;
+}
+
+.km-chrome-dots i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.16);
+}
+
+.km-chrome-url {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--km-mono);
+    font-size: 0.67rem;
+    color: rgba(255, 255, 255, 0.54);
+    padding: 2px 10px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.km-chrome-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--km-mono);
+    font-size: 0.66rem;
+    color: #86efac;
+    white-space: nowrap;
+}
+
+.km-chrome-status i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #22c55e;
+}
+
+.km-room-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 166px;
+    min-height: 384px;
+}
+
+.km-video-pane {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 14px;
+    background:
+        linear-gradient(180deg, rgba(14, 16, 21, 0.42) 0%, transparent 26%, transparent 72%, rgba(14, 16, 21, 0.68) 100%),
+        linear-gradient(145deg, #1a2030 0%, #10131c 56%, #181f2d 100%);
+    overflow: hidden;
+}
+
+.km-viewport-grid {
+    position: absolute;
+    inset: 0;
+    background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+    background-size: 38px 38px;
+    pointer-events: none;
+}
+
+.km-viewport-center {
+    position: relative;
+    z-index: 1;
+    margin: auto;
+    text-align: center;
+    padding: 16px 12px;
+}
+
+.km-signal-ring {
+    width: 54px;
+    height: 54px;
+    margin: 0 auto 14px;
+    border-radius: 50%;
+    border: 1px solid rgba(147, 180, 255, 0.28);
+    background: rgba(31, 81, 255, 0.14);
+    display: grid;
+    place-items: center;
+    color: #adc6ff;
+}
+
+.km-viewport-title {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #f4f5f7;
+    letter-spacing: -0.015em;
+}
+
+.km-viewport-sub {
+    margin: 4px 0 0;
+    font-family: var(--km-mono);
+    font-size: 0.66rem;
+    color: rgba(255, 255, 255, 0.52);
+}
+
+.km-eq {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 3px;
+    height: 12px;
+    margin-top: 14px;
+}
+
+.km-eq i {
+    display: block;
+    width: 2px;
+    border-radius: 2px;
+    background: #6ea0ff;
+    animation: km-eq 1.5s ease-in-out infinite;
+}
+
+.km-eq i:nth-child(1) { height: 5px; animation-delay: 0s; }
+.km-eq i:nth-child(2) { height: 11px; animation-delay: 0.18s; }
+.km-eq i:nth-child(3) { height: 7px; animation-delay: 0.36s; }
+.km-eq i:nth-child(4) { height: 12px; animation-delay: 0.12s; }
+.km-eq i:nth-child(5) { height: 6px; animation-delay: 0.28s; }
+
+@keyframes km-eq {
+    0%, 100% { transform: scaleY(0.5); opacity: 0.55; }
+    50% { transform: scaleY(1); opacity: 1; }
+}
+
+.km-video-top {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.km-pill-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: rgba(14, 16, 21, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    font-family: var(--km-mono);
+    font-size: 0.63rem;
+    letter-spacing: 0.02em;
+    color: rgba(255, 255, 255, 0.84);
+}
+
+.km-video-bottom {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.km-pip {
+    width: 88px;
+    height: 106px;
+    border-radius: 8px;
+    background: linear-gradient(155deg, #232836 0%, #141720 100%);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    flex: none;
+}
+
+.km-pip-cam {
+    margin: auto;
+    color: rgba(255, 255, 255, 0.42);
+}
+
+.km-pip-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--km-mono);
+    font-size: 0.62rem;
+    color: rgba(255, 255, 255, 0.82);
+}
+
+.km-pip-label i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #22c55e;
+}
+
+.km-ctrl-bar {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+.km-ctrl {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    background: rgba(14, 16, 21, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    color: #e5e7eb;
+}
+
+.km-ctrl--wide {
+    width: auto;
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
+.km-ctrl--end {
+    background: var(--km-red);
+    border-color: transparent;
+    color: #fff;
+}
+
+/* Side chat rail inside preview */
+.km-chat-rail {
+    background: #13161e;
+    border-left: 1px solid var(--km-line-dark);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.km-chat-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--km-mono);
+    font-size: 0.64rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.54);
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--km-line-dark);
+}
+
+.km-chat-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: rgba(110, 160, 255, 0.8);
+}
+
+.km-chat-notes {
+    display: grid;
+    gap: 8px;
+    margin-bottom: auto;
+}
+
+.km-chat-note {
+    padding: 8px 9px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.065);
+    font-size: 0.7rem;
+    line-height: 1.42;
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.km-chat-composer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 9px;
+    border-radius: 6px;
+    background: #0c0e13;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    font-size: 0.69rem;
+    color: rgba(255, 255, 255, 0.36);
+}
+
+.km-stage-caption {
+    margin: 10px 2px 0;
+    font-family: var(--km-mono);
+    font-size: 0.68rem;
+    color: var(--km-slate);
+}
+
+/* --------------------------------------------------------------------------
+   C. Dark Editorial Manifesto Band
+   -------------------------------------------------------------------------- */
+.km-band-ink {
+    background: var(--km-ink);
+    color: #f6f4ef;
+    padding: clamp(64px, 8vw, 108px) 0;
+}
+
+.km-manifesto {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+    gap: clamp(32px, 5vw, 80px);
+    align-items: start;
+}
+
+.km-manifesto-statement {
+    margin: 0;
+    font-size: clamp(1.8rem, 3.1vw, 2.7rem);
+    font-weight: 560;
+    line-height: 1.18;
+    letter-spacing: -0.03em;
+    color: #f6f4ef;
+}
+
+.km-manifesto-statement em {
+    font-family: var(--km-serif);
+    font-style: italic;
+    font-weight: 400;
+    color: #a9c0ff;
+}
+
+.km-manifesto-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--km-line-dark);
+}
+
+.km-manifesto-list li {
+    padding: 18px 0;
+    border-bottom: 1px solid var(--km-line-dark);
+    display: grid;
+    gap: 4px;
+}
+
+.km-manifesto-list strong {
+    font-size: 0.98rem;
+    font-weight: 620;
+    color: #f6f4ef;
+}
+
+.km-manifesto-list span {
+    font-size: 0.9rem;
+    color: var(--km-slate-light);
+    line-height: 1.5;
+}
+
+/* --------------------------------------------------------------------------
+   D. Storytelling Split — Warm Ivory
+   -------------------------------------------------------------------------- */
+.km-band-ivory {
+    background: var(--km-ivory);
+    color: var(--km-ink);
+    padding: clamp(68px, 8.5vw, 116px) 0;
+}
+
+.km-story-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+    gap: clamp(32px, 6vw, 88px);
+    align-items: start;
+}
+
+.km-story-sticky {
+    position: sticky;
+    top: 96px;
+}
+
+.km-story-sticky p {
+    margin: 18px 0 0;
+    font-size: 1rem;
+    line-height: 1.6;
+    color: var(--km-slate);
+    max-width: 26rem;
+}
+
+.km-story-items {
+    border-top: 1px solid var(--km-line);
+}
+
+.km-story-item {
+    padding: 32px 0;
+    border-bottom: 1px solid var(--km-line);
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 16px;
+}
+
+.km-story-num {
+    font-family: var(--km-mono);
+    font-size: 0.78rem;
+    color: var(--km-blue);
+    padding-top: 5px;
+}
+
+.km-story-item h3 {
+    margin: 0 0 10px;
+    font-size: clamp(1.25rem, 1.8vw, 1.55rem);
+    font-weight: 650;
+    letter-spacing: -0.025em;
+}
+
+.km-story-item p {
+    margin: 0 0 10px;
+    font-size: 0.98rem;
+    line-height: 1.65;
+    color: var(--km-slate);
+    max-width: 40rem;
+}
+
+.km-story-item p:last-child {
+    margin-bottom: 0;
+}
+
+.km-inline-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    margin-top: 16px;
+}
+
+.km-inline-links a {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--km-ink);
+    text-decoration: none;
+    border-bottom: 1px solid var(--km-line-strong);
+    padding-bottom: 1px;
+    transition: color 150ms ease, border-color 150ms ease;
+}
+
+.km-inline-links a:hover {
+    color: var(--km-blue);
+    border-bottom-color: var(--km-blue);
+}
+
+/* --------------------------------------------------------------------------
+   E. How It Works — Connected Editorial Timeline (Warm Stone)
+   -------------------------------------------------------------------------- */
+.km-band-stone {
+    background: var(--km-stone);
+    color: var(--km-ink);
+    padding: clamp(68px, 8.5vw, 112px) 0;
+    border-top: 1px solid var(--km-line);
+    border-bottom: 1px solid var(--km-line);
+}
+
+.km-section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px 32px;
+    margin-bottom: clamp(36px, 5vw, 56px);
+}
+
+.km-section-head p {
+    margin: 0;
+    max-width: 28rem;
+    color: var(--km-slate);
+    font-size: 0.96rem;
+}
+
+.km-timeline {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+    position: relative;
+}
+
+.km-timeline::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 14px;
+    height: 1px;
+    background: var(--km-line-strong);
+}
+
+.km-timeline li {
+    position: relative;
+    padding: 44px 28px 0 0;
+}
+
+.km-timeline li:last-child {
+    padding-right: 0;
+}
+
+.km-step-node {
+    position: absolute;
+    left: 0;
+    top: 9px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--km-stone);
+    border: 2px solid var(--km-ink);
+}
+
+.km-timeline li:first-child .km-step-node {
+    background: var(--km-blue);
+    border-color: var(--km-blue);
+}
+
+.km-step-idx {
+    display: block;
+    font-family: var(--km-mono);
+    font-size: 0.78rem;
+    color: var(--km-blue);
+    margin-bottom: 10px;
+}
+
+.km-timeline h3 {
+    margin: 0 0 8px;
+    font-size: 1.2rem;
+    font-weight: 660;
+    letter-spacing: -0.02em;
+}
+
+.km-timeline p {
+    margin: 0;
+    font-size: 0.93rem;
+    line-height: 1.56;
+    color: var(--km-slate);
+}
+
+/* --------------------------------------------------------------------------
+   F. Features — Asymmetric Magazine Composition (Deep Ink)
+   -------------------------------------------------------------------------- */
+.km-features-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr);
+    gap: 18px;
+    margin-bottom: 18px;
+}
+
+.km-feat-panel {
+    background: var(--km-ink-card);
+    border: 1px solid var(--km-line-dark);
+    border-radius: 12px;
+    padding: clamp(24px, 3vw, 36px);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 24px;
+}
+
+.km-feat-panel h3 {
+    margin: 0 0 8px;
+    font-size: clamp(1.3rem, 1.8vw, 1.6rem);
+    font-weight: 640;
+    letter-spacing: -0.025em;
+    color: #f6f4ef;
+}
+
+.km-feat-panel p {
+    margin: 0;
+    color: var(--km-slate-light);
+    font-size: 0.95rem;
+    line-height: 1.6;
+    max-width: 34rem;
+}
+
+.km-feat-stack {
+    display: grid;
+    gap: 18px;
+}
+
+/* Mini flow diagram inside lead feature */
+.km-flow-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 16px;
+    border-radius: 8px;
+    background: #0d1016;
+    border: 1px solid var(--km-line-dark);
+    font-family: var(--km-mono);
+    font-size: 0.74rem;
+    color: #d7dbe3;
+}
+
+.km-flow-pill {
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.km-flow-pill--active {
+    background: rgba(31, 81, 255, 0.22);
+    border-color: rgba(110, 160, 255, 0.45);
+    color: #c2d4ff;
+}
+
+.km-flow-sep {
+    color: rgba(255, 255, 255, 0.35);
+}
+
+/* Subtle hairline 5-col feature ledger */
+.km-feat-ledger {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    border-top: 1px solid var(--km-line-dark);
+    margin-top: 36px;
+}
+
+.km-feat-ledger article {
+    padding: 24px 20px 8px 0;
+}
+
+.km-feat-ledger h3 {
+    margin: 0 0 8px;
+    font-size: 1rem;
+    font-weight: 620;
+    color: #f6f4ef;
+}
+
+.km-feat-ledger p {
+    margin: 0;
+    font-size: 0.88rem;
+    line-height: 1.55;
+    color: var(--km-slate-light);
+}
+
+.km-help-link {
+    color: #a9c0ff;
+    text-decoration: none;
+    border-bottom: 1px solid rgba(169, 192, 255, 0.4);
+}
+
+.km-help-link:hover {
+    color: #fff;
+    border-bottom-color: #fff;
+}
+
+.km-faq-intro {
+    margin: 14px 0 0;
+    max-width: 24rem;
+    font-size: 0.96rem;
+    line-height: 1.58;
+    color: var(--km-slate);
+}
+
+/* --------------------------------------------------------------------------
+   G. Safety & Trust — Numbered Ledger (Warm Ivory)
+   -------------------------------------------------------------------------- */
+.km-safety-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: clamp(32px, 5vw, 80px);
+    align-items: start;
+}
+
+.km-safety-copy p {
+    margin: 18px 0 0;
+    color: var(--km-slate);
+    font-size: 0.98rem;
+    line-height: 1.62;
+    max-width: 28rem;
+}
+
+.km-ledger {
+    border-top: 1px solid var(--km-line);
+}
+
+.km-ledger-row {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 16px;
+    padding: 24px 0;
+    border-bottom: 1px solid var(--km-line);
+    align-items: start;
+}
+
+.km-ledger-ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 7px;
+    border: 1px solid var(--km-line);
+    background: var(--km-paper);
+    color: var(--km-ink);
+    display: grid;
+    place-items: center;
+}
+
+.km-ledger-row h3 {
+    margin: 0 0 4px;
+    font-size: 1.05rem;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+}
+
+.km-ledger-row p {
+    margin: 0;
+    color: var(--km-slate);
+    font-size: 0.94rem;
+    line-height: 1.58;
+}
+
+/* --------------------------------------------------------------------------
+   H. Privacy Transparency Band (Paper Tint)
+   -------------------------------------------------------------------------- */
+.km-band-paper {
+    background: var(--km-paper);
+    color: var(--km-ink);
+    padding: clamp(56px, 7vw, 88px) 0;
+    border-top: 1px solid var(--km-line);
+    border-bottom: 1px solid var(--km-line);
+}
+
+.km-privacy-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: clamp(28px, 5vw, 72px);
+    align-items: start;
+}
+
+.km-privacy-cols {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 28px;
+}
+
+.km-privacy-cols h3 {
+    margin: 0 0 10px;
+    font-family: var(--km-mono);
+    font-size: 0.76rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--km-ink);
+}
+
+.km-privacy-cols p {
+    margin: 0;
+    font-size: 0.94rem;
+    line-height: 1.62;
+    color: var(--km-slate);
+}
+
+.km-privacy-cols a {
+    color: var(--km-ink);
+    font-weight: 600;
+    text-decoration: none;
+    border-bottom: 1px solid var(--km-line-strong);
+}
+
+.km-privacy-cols a:hover {
+    color: var(--km-blue);
+    border-bottom-color: var(--km-blue);
+}
+
+/* --------------------------------------------------------------------------
+   I. FAQ Accordion (Warm Ivory, Dynamic Backend FAQs)
+   -------------------------------------------------------------------------- */
+.km-faq-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
+    gap: clamp(32px, 5vw, 80px);
+    align-items: start;
+}
+
+.km-faq-list {
+    border-top: 1px solid var(--km-line);
+}
+
+.km-faq-list details {
+    border-bottom: 1px solid var(--km-line);
+}
+
+.km-faq-list summary {
+    cursor: pointer;
+    list-style: none;
+    min-height: 62px;
+    padding: 16px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    font-size: 1.02rem;
+    font-weight: 620;
+    letter-spacing: -0.015em;
+    color: var(--km-ink);
+}
+
+.km-faq-list summary::-webkit-details-marker {
+    display: none;
+}
+
+.km-faq-list summary::after {
+    content: "+";
+    font-family: var(--km-mono);
+    font-size: 1.2rem;
+    font-weight: 400;
+    color: var(--km-blue);
+    flex: none;
+}
+
+.km-faq-list details[open] summary::after {
+    content: "–";
+}
+
+.km-faq-a {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 200ms ease;
+}
+
+.km-faq-list details[open] .km-faq-a {
+    grid-template-rows: 1fr;
+}
+
+.km-faq-a p {
+    overflow: hidden;
+    margin: 0;
+    padding-bottom: 20px;
+    font-size: 0.95rem;
+    line-height: 1.62;
+    color: var(--km-slate);
+    max-width: 44rem;
+}
+
+/* Directory link strip */
+.km-explore-strip {
+    margin-top: clamp(48px, 6vw, 72px);
+    padding-top: 28px;
+    border-top: 1px solid var(--km-line);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 22px;
+}
+
+.km-explore-label {
+    font-family: var(--km-mono);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--km-slate);
+    margin-right: 4px;
+}
+
+.km-explore-strip a {
+    font-size: 0.88rem;
+    color: var(--km-ink);
+    text-decoration: none;
+    border-bottom: 1px solid transparent;
+    transition: color 140ms ease, border-color 140ms ease;
+}
+
+.km-explore-strip a:hover {
+    color: var(--km-blue);
+    border-bottom-color: var(--km-blue);
+}
+
+/* --------------------------------------------------------------------------
+   J. Closing Editorial CTA (Deep Ink)
+   -------------------------------------------------------------------------- */
+.km-closing {
+    background: var(--km-ink);
+    color: #f6f4ef;
+    padding: clamp(80px, 10vw, 136px) 0;
+    border-bottom: 1px solid var(--km-line-dark);
+}
+
+.km-closing-inner {
+    max-width: 52rem;
+}
+
+.km-closing h2 {
+    margin: 0;
+    font-size: clamp(2.4rem, 5vw, 4.4rem);
+    font-weight: 660;
+    line-height: 1.04;
+    letter-spacing: -0.042em;
+    color: #f6f4ef;
+}
+
+.km-closing h2 em {
+    font-family: var(--km-serif);
+    font-style: italic;
+    font-weight: 400;
+    color: #a9c0ff;
+}
+
+.km-closing p {
+    margin: 20px 0 32px;
+    max-width: 34rem;
+    font-size: 1.05rem;
+    line-height: 1.58;
+    color: var(--km-slate-light);
+}
+
+.km-closing-meta {
+    margin: 18px 0 0;
+    font-family: var(--km-mono);
+    font-size: 0.74rem;
+    color: rgba(255, 255, 255, 0.5);
+}
+
+/* --------------------------------------------------------------------------
+   K. Footer Override (Matches Deep Ink Brand Identity)
+   -------------------------------------------------------------------------- */
+body.km-landing .footer {
+    background: var(--km-ink-deep);
+    color: #f6f4ef;
+    border-top: 0;
+    padding: 56px var(--km-gutter) 36px;
+    grid-template-columns: minmax(240px, 340px) 1fr;
+    gap: 36px 56px;
+}
+
+body.km-landing .footer .brand {
+    color: #f6f4ef;
+    font-size: 1.12rem;
+}
+
+body.km-landing .foot-brand p {
+    color: var(--km-slate-light);
+    font-size: 0.9rem;
+    line-height: 1.58;
+}
+
+body.km-landing .foot-brand a {
+    color: #d6dae3;
+}
+
+body.km-landing .footer nav p {
+    font-family: var(--km-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.5);
+    margin-bottom: 6px;
+}
+
+body.km-landing .footer nav a {
+    color: #d6dae3;
+    font-size: 0.9rem;
+}
+
+body.km-landing .footer nav a:hover {
+    color: #fff;
+}
+
+body.km-landing .foot-copy {
+    padding-top: 24px;
+    border-top: 1px solid var(--km-line-dark);
+    font-size: 0.8rem;
+    color: rgba(255, 255, 255, 0.48);
+}
+
+/* --------------------------------------------------------------------------
+   Responsive Breakpoints (1440 / 1280 / 1024 / 768 / 390 / 360)
+   -------------------------------------------------------------------------- */
+@media (max-width: 1120px) {
+    .km-hero-grid,
+    .km-manifesto,
+    .km-story-grid,
+    .km-features-top,
+    .km-safety-grid,
+    .km-privacy-grid,
+    .km-faq-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .km-story-sticky {
+        position: static;
+    }
+
+    .km-timeline {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 32px 28px;
+    }
+
+    .km-timeline::before {
+        display: none;
+    }
+
+    .km-timeline li {
+        padding: 20px 0 0;
+        border-top: 1px solid var(--km-line-strong);
+    }
+
+    .km-step-node {
+        display: none;
+    }
+
+    .km-feat-ledger {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 1024px) {
+    body.km-landing .nav-links,
+    body.km-landing .nav-signin {
+        display: none;
+    }
+
+    body.km-landing .nav-menu {
+        display: block;
+    }
+
+    body.km-landing .nav-actions {
+        margin-left: auto;
+    }
+
+    body.km-landing .footer,
+    body.km-landing .foot-cols {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 768px) {
+    body.km-landing .nav {
+        height: 60px;
+        padding: 0 16px;
+        gap: 10px;
+    }
+
+    body.km-landing .nav .btn-primary {
+        padding: 0 12px;
+        font-size: 0.82rem;
+    }
+
+    .km-room-body {
+        grid-template-columns: minmax(0, 1fr);
+        min-height: 300px;
+    }
+
+    .km-chat-rail {
+        display: none;
+    }
+
+    .km-video-pane {
+        min-height: 290px;
+    }
+
+    .km-pip {
+        width: 72px;
+        height: 86px;
+    }
+
+    .km-hero-actions {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 14px;
+    }
+
+    .km-link-arrow {
+        justify-content: center;
+        border-bottom: 1px solid var(--km-line-strong);
+    }
+
+    .km-closing .km-btn-dark {
+        width: 100%;
+    }
+
+    .km-privacy-cols,
+    .km-timeline,
+    .km-feat-ledger,
+    body.km-landing .footer,
+    body.km-landing .foot-cols {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .km-story-item {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 6px;
+    }
+}
+
+@media (max-width: 420px) {
+    .km-display {
+        font-size: 2.35rem;
+    }
+
+    .km-ctrl {
+        width: 30px;
+        height: 30px;
+    }
+
+    .km-ctrl--wide {
+        padding: 0 8px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .km-landing *,
+    .km-landing *::before,
+    .km-landing *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+}

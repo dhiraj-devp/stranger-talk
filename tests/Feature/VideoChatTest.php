@@ -25,7 +25,7 @@ class VideoChatTest extends TestCase
         $this->get('/')
             ->assertOk()
             ->assertSee('href="'.route('auth.google').'" rel="nofollow">Start Video Chat</a>', false)
-            ->assertSee('href="'.route('auth.google').'" rel="nofollow">Start Random Video Chat</a>', false)
+            ->assertSee('Be there for the hello.')
             ->assertSee('href="'.route('login').'">Sign In</a>', false);
 
         // /login remains available for future sign-in methods.

@@ -62,6 +62,7 @@
     @if (is_file(public_path('css/brand.css')))
         <link rel="stylesheet" href="{{ asset('css/brand.css') }}?v={{ filemtime(public_path('css/brand.css')) }}">
     @endif
+    @stack('styles')
     @isset($seo)
         <script type="application/ld+json">{!! $seo->jsonLd !!}</script>
     @endisset
