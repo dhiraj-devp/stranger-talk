@@ -6,8 +6,11 @@ use App\Models\AnalyticsEvent;
 use App\Models\DailyMetric;
 use App\Models\PageView;
 use App\Models\User;
+use App\Models\VideoMatch;
 use App\Models\Visit;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 
 class AnalyticsRollup
 {
@@ -69,6 +72,14 @@ class AnalyticsRollup
         });
 
         $rows[] = ['registrations', '', $registrations];
+        $rows[] = [
+            'matches_paired',
+            '',
+            VideoMatch::query()
+                ->whereNotNull('user_two_id')
+                ->whereBetween('created_at', [$start, $end])
+                ->count(),
+        ];
 
         $totalCallSeconds = 0;
         $callDurationCount = 0;
@@ -99,6 +110,16 @@ class AnalyticsRollup
 
         $rows[] = ['dau', '', count($activeUserIds)];
 
+        $firstSessionUsers = 0;
+        if ($activeUserIds !== []) {
+            $firstSessionUsers = User::query()
+                ->whereIn('id', $activeUserIds)
+                ->whereBetween('created_at', [$start, $end])
+                ->count();
+        }
+        $rows[] = ['first_session_users', '', $firstSessionUsers];
+        $rows[] = ['returning_users', '', max(0, count($activeUserIds) - $firstSessionUsers)];
+
         // D1, D7, D30 retention: how many users who signed up N days prior were active on this date.
         foreach ([1, 7, 30] as $offset) {
             $cohortStart = $start->copy()->subDays($offset);
@@ -115,11 +136,44 @@ class AnalyticsRollup
             $rows[] = ['retention_cohort_d'.$offset, '', count($cohortIds)];
         }
 
-        foreach ($rows as [$metric, $dimension, $value]) {
-            DailyMetric::query()->updateOrCreate(
-                ['date' => $start->toDateString(), 'metric' => $metric, 'dimension' => mb_substr($dimension, 0, 120)],
-                ['value' => $value]
-            );
+        $dateString = $start->toDateString();
+        $lock = Cache::lock('analytics.rollup.lock.'.$dateString, 30);
+        if (! $lock->get()) {
+            return;
+        }
+
+        try {
+            $existing = DailyMetric::query()
+                ->whereDate('date', $dateString)
+                ->get()
+                ->keyBy(fn (DailyMetric $row) => $row->metric.'|'.$row->dimension);
+
+            foreach ($rows as [$metric, $dimension, $value]) {
+                $dim = mb_substr($dimension, 0, 120);
+                $key = $metric.'|'.$dim;
+                if ($current = $existing->get($key)) {
+                    if ((int) $current->value !== (int) $value) {
+                        $current->forceFill(['value' => (int) $value])->save();
+                    }
+                } else {
+                    try {
+                        DailyMetric::query()->create([
+                            'date' => $dateString,
+                            'metric' => $metric,
+                            'dimension' => $dim,
+                            'value' => (int) $value,
+                        ]);
+                    } catch (UniqueConstraintViolationException) {
+                        DailyMetric::query()
+                            ->whereDate('date', $dateString)
+                            ->where('metric', $metric)
+                            ->where('dimension', $dim)
+                            ->update(['value' => (int) $value]);
+                    }
+                }
+            }
+        } finally {
+            $lock->release();
         }
     }
 }

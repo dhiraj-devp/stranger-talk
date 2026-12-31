@@ -5,7 +5,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\DailyMetric;
 use App\Models\PageView;
+use App\Models\Report;
+use App\Models\User;
 use App\Models\Visit;
+use App\Services\AdminMetrics;
 use App\Services\AnalyticsRollup;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -15,60 +18,179 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AnalyticsController extends Controller
 {
-    private const SECTIONS = ['overview', 'traffic', 'acquisition', 'funnel', 'calls', 'geography', 'devices', 'content', 'moderation'];
+    /**
+     * Five primary logical sections shown in navigation.
+     *
+     * @var array<string, string>
+     */
+    private const PRIMARY_SECTIONS = [
+        'overview' => 'Overview',
+        'traffic' => 'Traffic & Acquisition',
+        'funnel' => 'Funnel & Retention',
+        'calls' => 'Matching & Calls',
+        'moderation' => 'Moderation',
+    ];
 
-    public function show(Request $request, AnalyticsRollup $rollup, ?string $section = 'overview'): View
+    /**
+     * Legacy slugs preserved so existing bookmarks and exports keep working.
+     */
+    private const LEGACY_ALIASES = [
+        'acquisition' => 'traffic',
+        'geography' => 'traffic',
+        'devices' => 'traffic',
+        'content' => 'traffic',
+    ];
+
+    public function show(Request $request, AnalyticsRollup $rollup, AdminMetrics $metrics, ?string $section = 'overview'): View
     {
-        $section = in_array($section, self::SECTIONS, true) ? $section : 'overview';
-        [$from, $to, $rows] = $this->rows($request, $rollup);
+        $rawSection = $section ?: 'overview';
+        $activeSection = array_key_exists($rawSection, self::PRIMARY_SECTIONS)
+            ? $rawSection
+            : (self::LEGACY_ALIASES[$rawSection] ?? 'overview');
 
-        $traffic = $section === 'traffic' ? $this->traffic($from, $to) : null;
-        if ($traffic) {
+        [$from, $to, $rows] = $this->rows($request, $rollup);
+        $days = max(1, (int) $from->diffInDays($to) + 1);
+        $previousRows = DailyMetric::query()
+            ->whereDate('date', '>=', $from->copy()->subDays($days)->toDateString())
+            ->whereDate('date', '<=', $from->copy()->subDay()->toDateString())
+            ->get();
+
+        $traffic = null;
+        $breakdowns = [];
+        $funnel = [];
+        $retention = null;
+        $cohortSplit = null;
+        $diagnostics = null;
+        $reportReasons = [];
+        $series = collect();
+        $previous = [];
+        $table = [];
+
+        if ($activeSection === 'traffic') {
+            $traffic = $this->traffic($from, $to);
             $cards = [
                 'Page views' => $traffic['views'],
                 'Unique addresses' => $traffic['uniques'],
                 'Cookie visits' => $traffic['visits'],
             ];
-            $previous = [];
+            $breakdowns = [
+                'Referrers' => $this->groupMetric($rows, 'referrer'),
+                'Countries' => $this->groupMetric($rows, 'country'),
+                'Devices' => $this->groupMetric($rows, 'device'),
+                'Top pages' => $this->groupMetric($rows, 'path_views'),
+            ];
+            $series = collect($traffic['days']);
             $table = array_merge(
                 array_map(fn (array $day) => ['label' => $day['label'].' unique '.$day['uniques'], 'value' => $day['value']], $traffic['days']),
                 array_map(fn (array $hour) => ['label' => $traffic['day'].' '.$hour['label'].' unique '.$hour['uniques'], 'value' => $hour['views']], $traffic['hours'])
             );
-            $series = collect($traffic['days']);
+        } elseif ($activeSection === 'funnel') {
+            $funnel = $metrics->activationFunnel($rows);
+            $retention = $metrics->retentionSummary($rows);
+            $cohortSplit = $metrics->firstVsReturning($from, $to);
+            $cards = [
+                'Landing views' => $funnel[0]['value'] ?? 0,
+                'Registrations' => $funnel[2]['value'] ?? 0,
+                'First-session active' => $cohortSplit['first_session'],
+                'Returning active' => $cohortSplit['returning'],
+            ];
+            $table = array_map(fn (array $step) => ['label' => $step['label'], 'value' => $step['value']], $funnel);
+        } elseif ($activeSection === 'calls') {
+            $diagnostics = $metrics->matchingDiagnostics($from, $to);
+            $cards = [
+                'Total matches' => $diagnostics['total_matches'],
+                'Connected' => $diagnostics['connected'],
+                'Failed' => $diagnostics['failed'],
+                'Queue abandoned' => $diagnostics['queue_left'],
+                'Avg wait (s)' => $diagnostics['avg_connect_seconds'],
+                'Avg call (s)' => $diagnostics['avg_call_seconds'],
+            ];
+            $table = $diagnostics['events'];
+        } elseif ($activeSection === 'moderation') {
+            $eventSum = fn (string $name) => (int) $rows->where('metric', 'event')->where('dimension', $name)->sum('value');
+            $prevEventSum = fn (string $name) => (int) $previousRows->where('metric', 'event')->where('dimension', $name)->sum('value');
+            $cards = [
+                'Reports' => $eventSum('report'),
+                'Blocks' => $eventSum('block'),
+                'Pending reports' => Report::query()->where('status', Report::PENDING)->count(),
+                'Active bans' => User::query()->where('status', User::BANNED)->count(),
+            ];
+            $previous = [
+                'Reports' => $prevEventSum('report'),
+                'Blocks' => $prevEventSum('block'),
+            ];
+            $reportReasons = Report::query()
+                ->whereBetween('created_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
+                ->selectRaw('reason as label, count(*) as value')
+                ->groupBy('reason')
+                ->orderByDesc('value')
+                ->get()
+                ->map(fn ($r) => ['label' => (string) $r->label, 'value' => (int) $r->value])
+                ->all();
+            $table = [
+                ['label' => 'report', 'value' => $eventSum('report')],
+                ['label' => 'block', 'value' => $eventSum('block')],
+            ];
         } else {
-            $cards = $this->cards($section, $rows);
-            $days = max(1, $from->diffInDays($to) + 1);
-            $previousRows = DailyMetric::query()->whereBetween('date', [$from->copy()->subDays($days)->toDateString(), $from->copy()->subDay()->toDateString()])->get();
-            $previous = $this->cards($section, $previousRows);
-            $table = $this->table($section, $rows);
-            $series = $rows->where('metric', 'visits')->where('dimension', '')->sortBy('date')->map(fn ($row) => ['label' => $row->date->toDateString(), 'value' => (int) $row->value])->values();
+            $cohortSplit = $metrics->firstVsReturning($from, $to);
+            $retention = $metrics->retentionSummary($rows);
+            $cards = $this->overviewCards($rows, $days, $cohortSplit);
+            $previous = $this->overviewCards($previousRows, $days);
+            $series = $rows->where('metric', 'visits')->where('dimension', '')->sortBy('date')
+                ->map(fn ($row) => ['label' => $row->date->toDateString(), 'value' => (int) $row->value])
+                ->values();
+            $table = $this->groupMetric($rows, 'path_views');
         }
 
         return view('admin.analytics', [
-            'section' => $section,
-            'sections' => self::SECTIONS,
+            'section' => $activeSection,
+            'requestedSection' => $rawSection,
+            'sections' => self::PRIMARY_SECTIONS,
             'from' => $from->toDateString(),
             'to' => $to->toDateString(),
+            'rangeDays' => $days,
             'cards' => $cards,
             'previous' => $previous,
             'table' => $table,
             'series' => $series,
             'traffic' => $traffic,
+            'breakdowns' => $breakdowns,
+            'funnel' => $funnel,
+            'retention' => $retention,
+            'cohortSplit' => $cohortSplit,
+            'diagnostics' => $diagnostics,
+            'reportReasons' => $reportReasons,
         ]);
     }
 
-    public function export(Request $request, AnalyticsRollup $rollup, string $section): StreamedResponse
+    public function export(Request $request, AnalyticsRollup $rollup, AdminMetrics $metrics, string $section): StreamedResponse
     {
-        $section = in_array($section, self::SECTIONS, true) ? $section : 'overview';
+        $rawSection = $section;
+        $known = array_merge(array_keys(self::PRIMARY_SECTIONS), array_keys(self::LEGACY_ALIASES));
+        $section = in_array($section, $known, true) ? $section : 'overview';
         [$from, $to, $rows] = $this->rows($request, $rollup);
+
         if ($section === 'traffic') {
             $traffic = $this->traffic($from, $to);
             $table = array_merge(
                 array_map(fn (array $day) => ['label' => $day['label'].' unique '.$day['uniques'], 'value' => $day['value']], $traffic['days']),
                 array_map(fn (array $hour) => ['label' => $traffic['day'].' '.$hour['label'].' unique '.$hour['uniques'], 'value' => $hour['views']], $traffic['hours'])
             );
+        } elseif ($section === 'calls') {
+            $diag = $metrics->matchingDiagnostics($from, $to);
+            $table = array_merge($diag['statuses'], $diag['end_reasons'], $diag['events']);
+        } elseif ($section === 'funnel') {
+            $table = array_map(fn (array $s) => ['label' => $s['label'], 'value' => $s['value']], $metrics->activationFunnel($rows));
         } else {
-            $table = $this->table($section, $rows);
+            $metric = match ($section) {
+                'acquisition' => 'referrer',
+                'geography' => 'country',
+                'devices' => 'device',
+                'moderation' => 'event',
+                default => 'path_views',
+            };
+            $wanted = $section === 'moderation' ? ['report', 'block'] : null;
+            $table = $this->groupMetric($rows, $metric, $wanted);
         }
 
         return response()->streamDownload(function () use ($table) {
@@ -78,7 +200,7 @@ class AnalyticsController extends Controller
                 fputcsv($out, [self::safeCsv($row['label']), $row['value']]);
             }
             fclose($out);
-        }, $section.'.csv', ['Content-Type' => 'text/csv']);
+        }, $rawSection.'.csv', ['Content-Type' => 'text/csv']);
     }
 
     public static function safeCsv(mixed $value): string
@@ -105,73 +227,86 @@ class AnalyticsController extends Controller
             }
 
             $rows = DailyMetric::query()
-                ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
+                ->whereDate('date', '>=', $from->toDateString())
+                ->whereDate('date', '<=', $to->toDateString())
                 ->get();
 
-            // If a short historical window has no pre-rolled metrics yet, backfill only missing days.
+            // If a short historical window has no pre-rolled metrics yet, backfill only missing non-future days.
             if ($from->diffInDays($to) <= 14) {
                 $existingDates = $rows->pluck('date')->map(fn ($d) => $d->toDateString())->unique()->all();
-                for ($cursor = $from->copy(); $cursor->lte($to); $cursor->addDay()) {
+                $todayCap = now()->startOfDay();
+                $loopEnd = $to->copy()->startOfDay()->greaterThan($todayCap) ? $todayCap : $to->copy()->startOfDay();
+                $rolled = false;
+                for ($cursor = $from->copy()->startOfDay(); $cursor->lte($loopEnd); $cursor->addDay()) {
                     $ds = $cursor->toDateString();
                     if (! in_array($ds, $existingDates, true)) {
                         $rollup->day($cursor);
+                        $rolled = true;
                     }
                 }
-                if (count($existingDates) < ($from->diffInDays($to) + 1)) {
+                if ($rolled) {
                     $rows = DailyMetric::query()
-                        ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
+                        ->whereDate('date', '>=', $from->toDateString())
+                        ->whereDate('date', '<=', $to->toDateString())
                         ->get();
                 }
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            report($e);
             $rows = collect();
         }
 
         return [$from, $to, $rows];
     }
 
-    private function cards(string $section, $rows): array
+    /**
+     * @param  array{first_session: int, returning: int, total: int, returning_rate: float|null}|null  $cohortSplit
+     * @return array<string, int>
+     */
+    private function overviewCards($rows, int $days, ?array $cohortSplit = null): array
     {
-        $sum = fn (string $metric, string $dimension = '') => (int) $rows->where('metric', $metric)->when($dimension !== '', fn ($set) => $set->where('dimension', $dimension))->sum('value');
-        $event = fn (string $name) => $sum('event', $name);
+        $sum = fn (string $metric) => (int) $rows->where('metric', $metric)->where('dimension', '')->sum('value');
+        $event = fn (string $name) => (int) $rows->where('metric', 'event')->where('dimension', $name)->sum('value');
         $registrations = $sum('registrations') ?: ($event('signup_completed') + $event('registration'));
-        $callSeconds = $sum('call_duration_seconds');
-        $callCount = $event('call_duration');
+        $dauSum = $sum('dau');
 
-        return match ($section) {
-            'acquisition' => ['Visits' => $sum('visits'), 'Referrers' => $sum('referrer')],
-            'funnel' => [
-                'Landing views' => $sum('path_views', '/'),
-                'Registrations' => $registrations,
-                'Sign-ins' => $event('login'),
-                'Profiles' => $event('profile_completed'),
-                'Searches' => $event('search_started'),
-                'Matches found' => $event('match_found'),
-                'Connected' => $event('call_connected'),
-                'Next' => $event('next'),
-                'Reports' => $event('report'),
-            ],
-            'calls' => [
-                'Connected' => $event('call_connected'),
-                'Next' => $event('next'),
-                'Ended' => $event('call_ended'),
-                'Call seconds' => $callSeconds,
-                'Avg seconds' => $callCount > 0 ? (int) round($callSeconds / $callCount) : 0,
-            ],
-            'geography' => ['Visits' => $sum('visits')],
-            'devices' => ['Visits' => $sum('visits')],
-            'content' => ['Page views' => $sum('page_views'), 'Visible seconds' => $sum('duration')],
-            'moderation' => ['Reports' => $event('report'), 'Blocks' => $event('block')],
-            default => [
-                'Visits' => $sum('visits'),
-                'Page views' => $sum('page_views'),
-                'Visible seconds' => $sum('duration'),
-                'Registrations' => $registrations,
-                'DAU' => $sum('dau'),
-                'D1 retained' => $sum('retention_d1'),
-                'D7 retained' => $sum('retention_d7'),
-            ],
-        };
+        $cards = [
+            'Visits' => $sum('visits'),
+            'Page views' => $sum('page_views'),
+            'Visible seconds' => $sum('duration'),
+            'Registrations' => $registrations,
+            $days > 1 ? 'Avg DAU' : 'DAU' => $days > 1 ? (int) round($dauSum / $days) : $dauSum,
+        ];
+
+        if ($cohortSplit !== null) {
+            $cards['First-session active'] = $cohortSplit['first_session'];
+            $cards['Returning active'] = $cohortSplit['returning'];
+        } else {
+            $cards['First-session active'] = $sum('first_session_users');
+            $cards['Returning active'] = $sum('returning_users');
+        }
+
+        $cards['D1 retained'] = $sum('retention_d1');
+
+        return $cards;
+    }
+
+    /**
+     * @param  array<int, string>|null  $wanted
+     * @return array<int, array{label: string, value: int}>
+     */
+    private function groupMetric($rows, string $metric, ?array $wanted = null): array
+    {
+        return $rows->where('metric', $metric)
+            ->when($wanted, fn ($set) => $set->whereIn('dimension', $wanted))
+            ->groupBy('dimension')
+            ->map(fn ($group, $dimension) => [
+                'label' => $dimension === '' ? 'Direct / unknown' : (string) $dimension,
+                'value' => (int) $group->sum('value'),
+            ])
+            ->sortByDesc('value')
+            ->values()
+            ->all();
     }
 
     private function traffic($from, $to): array
@@ -238,34 +373,5 @@ class AnalyticsController extends Controller
             'days' => $days,
             'hours' => $hours,
         ];
-    }
-
-    private function table(string $section, $rows): array
-    {
-        $metric = match ($section) {
-            'acquisition' => 'referrer',
-            'geography' => 'country',
-            'devices' => 'device',
-            'content' => 'path_views',
-            'funnel', 'calls', 'moderation' => 'event',
-            default => 'path_views',
-        };
-        $wanted = match ($section) {
-            'funnel' => ['login', 'signup_completed', 'profile_completed', 'search_started', 'match_found', 'call_connected', 'next', 'report'],
-            'calls' => ['call_connected', 'call_duration', 'next', 'call_ended'],
-            'moderation' => ['report', 'block'],
-            default => null,
-        };
-
-        return $rows->where('metric', $metric)
-            ->when($wanted, fn ($set) => $set->whereIn('dimension', $wanted))
-            ->groupBy('dimension')
-            ->map(fn ($group, $dimension) => [
-                'label' => $dimension === '' ? 'Direct / unknown' : (string) $dimension,
-                'value' => (int) $group->sum('value'),
-            ])
-            ->sortByDesc('value')
-            ->values()
-            ->all();
     }
 }

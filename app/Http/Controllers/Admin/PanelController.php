@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Admin\Concerns\RequiresFreshGoogle;
 use App\Http\Controllers\Controller;
 use App\Models\AnalyticsEvent;
 use App\Models\AuditLog;
@@ -11,21 +12,26 @@ use App\Models\MatchEvent;
 use App\Models\Report;
 use App\Models\User;
 use App\Models\VideoMatch;
+use App\Services\AdminMetrics;
 use App\Services\SafetyService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 
 class PanelController extends Controller
 {
-    public function dashboard(): View
+    use RequiresFreshGoogle;
+    public function dashboard(AdminMetrics $metrics): View
     {
-        $stats = Cache::remember('admin.dashboard', 60, fn () => $this->stats());
+        $stats = $metrics->dashboardStats();
+        $health = app(\App\Http\Controllers\HealthController::class)()->getData(true);
 
         return view('admin.dashboard', [
             'stats' => $stats,
-            'recentReports' => Report::query()->with(['reporter', 'reported'])->latest()->limit(5)->get(),
+            'alerts' => $metrics->alerts($health, $stats),
+            'growthTrend' => $metrics->growthTrend(7),
+            'matching' => $metrics->matchingDiagnostics(now()->subDays(6), now()),
+            'recentReports' => Report::query()->with(['reporter:id,name', 'reported:id,name'])->latest()->limit(5)->get(),
             'recentMatches' => VideoMatch::query()
                 ->select(['id', 'user_one_id', 'user_two_id', 'status', 'end_reason', 'created_at'])
                 ->with(['userOne:id,name', 'userTwo:id,name'])
@@ -33,9 +39,8 @@ class PanelController extends Controller
                 ->limit(5)
                 ->get(),
             'recentAudit' => AuditLog::query()->with('admin:id,name')->latest('id')->limit(5)->get(),
-            'health' => app(\App\Http\Controllers\HealthController::class)()->getData(true),
-            'needsReview' => Report::query()->select('reported_user_id')->where('status', Report::PENDING)->where('created_at', '>=', now()->subDay())->groupBy('reported_user_id')->havingRaw('count(*) >= 3')->count(),
-            'visitTrend' => $this->visitTrend(),
+            'health' => $health,
+            'needsReview' => (int) ($stats['needs_review'] ?? 0),
         ]);
     }
 
@@ -61,6 +66,7 @@ class PanelController extends Controller
         $sort = in_array($request->query('sort'), ['name', 'email', 'created_at', 'last_seen_at', 'status'], true) ? $request->query('sort') : 'created_at';
         $dir = $request->query('dir') === 'asc' ? 'asc' : 'desc';
         $users = User::query()
+            ->withCount('reportsReceived')
             ->when($q !== '', function ($query) use ($q) {
                 $query->where(function ($query) use ($q) {
                     $query->where('name', 'like', "%{$q}%")->orWhere('email', 'like', "%{$q}%");
@@ -82,20 +88,40 @@ class PanelController extends Controller
             ->paginate(20)
             ->withQueryString();
 
-        return view('admin.users', ['users' => $users, 'q' => $q, 'status' => $status, 'role' => $role, 'sort' => $sort, 'dir' => $dir]);
+        $summary = [
+            'total' => User::query()->count(),
+            'online' => User::query()->where('last_seen_at', '>=', now()->subMinutes(2))->count(),
+            'searching' => User::query()->where('status', User::SEARCHING)->count(),
+            'banned' => User::query()->where('status', User::BANNED)->count(),
+        ];
+
+        return view('admin.users', [
+            'users' => $users,
+            'q' => $q,
+            'status' => $status,
+            'role' => $role,
+            'sort' => $sort,
+            'dir' => $dir,
+            'summary' => $summary,
+        ]);
     }
 
     public function showUser(User $user): View
     {
         return view('admin.user', [
             'user' => $user,
-            'reports' => Report::query()->where('reported_user_id', $user->id)->latest()->limit(20)->get(),
-            'matches' => VideoMatch::query()->forUser($user->id)->latest()->limit(20)->get(),
-            'audit' => AuditLog::query()->where('target_type', 'User')->where('target_id', $user->id)->latest('id')->limit(20)->get(),
+            'reports' => Report::query()->with('reporter:id,name')->where('reported_user_id', $user->id)->latest()->limit(20)->get(),
+            'matches' => VideoMatch::query()->select(['id', 'user_one_id', 'user_two_id', 'status', 'end_reason', 'connected_at', 'ended_at', 'created_at'])->forUser($user->id)->latest()->limit(20)->get(),
+            'audit' => AuditLog::query()->with('admin:id,name')->where('target_type', 'User')->where('target_id', $user->id)->latest('id')->limit(20)->get(),
+            'counts' => [
+                'reports' => Report::query()->where('reported_user_id', $user->id)->count(),
+                'matches' => VideoMatch::query()->forUser($user->id)->count(),
+                'bans' => Ban::query()->where('user_id', $user->id)->count(),
+            ],
         ]);
     }
 
-    public function ban(Request $request, User $user, SafetyService $safety): RedirectResponse
+    public function ban(Request $request, User $user, SafetyService $safety, AdminMetrics $metrics): RedirectResponse
     {
         if ($redirect = $this->freshGoogle($request)) {
             return $redirect;
@@ -109,21 +135,23 @@ class PanelController extends Controller
 
         $until = $request->boolean('permanent') ? null : now()->addHours((int) ($data['hours'] ?? 24));
         $safety->ban($user, $request->user(), $data['reason'], $until, $data['notes'] ?? null, $request->ip());
+        $metrics->forgetDashboardCache();
 
         return back()->with('status', 'User banned.');
     }
 
-    public function unban(Request $request, User $user, SafetyService $safety): RedirectResponse
+    public function unban(Request $request, User $user, SafetyService $safety, AdminMetrics $metrics): RedirectResponse
     {
         if ($redirect = $this->freshGoogle($request)) {
             return $redirect;
         }
         $safety->unban($user, $request->user(), $request->ip());
+        $metrics->forgetDashboardCache();
 
         return back()->with('status', 'User unbanned.');
     }
 
-    public function updateUser(Request $request, User $user, SafetyService $safety): RedirectResponse
+    public function updateUser(Request $request, User $user, SafetyService $safety, AdminMetrics $metrics): RedirectResponse
     {
         if ($redirect = $this->freshGoogle($request)) {
             return $redirect;
@@ -157,11 +185,12 @@ class PanelController extends Controller
             $safety->unban($user, $request->user(), $request->ip());
         }
         \App\Models\AuditLog::write($request->user(), 'update_user', $user, ['role' => $data['role'], 'status' => $data['status']], $request->ip());
+        $metrics->forgetDashboardCache();
 
         return back()->with('status', 'User updated.');
     }
 
-    public function destroy(Request $request, User $user): RedirectResponse
+    public function destroy(Request $request, User $user, AdminMetrics $metrics): RedirectResponse
     {
         if ($redirect = $this->freshGoogle($request)) {
             return $redirect;
@@ -178,6 +207,7 @@ class PanelController extends Controller
         \App\Models\AuditLog::write($request->user(), 'delete_user', $user, [], $request->ip());
         $user->tokens()->delete();
         $user->delete();
+        $metrics->forgetDashboardCache();
 
         return redirect()->route('admin.users')->with('status', 'User deleted.');
     }
@@ -197,9 +227,14 @@ class PanelController extends Controller
             ->havingRaw('count(*) >= 3')
             ->pluck('reported_user_id');
 
-        $reports = Report::query()->with(['reporter', 'reported', 'moderator'])
+        $statusCounts = Report::query()
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $reports = Report::query()->with(['reporter:id,name', 'reported:id,name,status', 'moderator:id,name'])
             ->where('status', $status)
-            ->when($reason !== '', fn ($query) => $query->where('reason', $reason))
+            ->when(in_array($reason, Report::REASONS, true), fn ($query) => $query->where('reason', $reason))
             ->when($request->filled('from'), fn ($query) => $query->where('created_at', '>=', $request->date('from')))
             ->when($request->filled('to'), fn ($query) => $query->where('created_at', '<=', $request->date('to')->endOfDay()))
             ->when($status === Report::PENDING && $hot->isNotEmpty(), function ($query) use ($hot) {
@@ -214,12 +249,14 @@ class PanelController extends Controller
             'reports' => $reports,
             'status' => $status,
             'reason' => $reason,
+            'reasons' => Report::REASONS,
+            'statusCounts' => $statusCounts,
             'hot' => $hot,
             'staff' => User::query()->where('is_admin', true)->orWhereIn('role', ['admin', 'moderator'])->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
-    public function updateReport(Request $request, Report $report): RedirectResponse
+    public function updateReport(Request $request, Report $report, AdminMetrics $metrics): RedirectResponse
     {
         $this->authorize('update', $report);
         $data = $request->validate([
@@ -241,6 +278,7 @@ class PanelController extends Controller
 
         $action = $data['status'] === Report::RESOLVED ? 'resolve_report' : ($data['status'] === Report::REJECTED ? 'reject_report' : 'review_report');
         \App\Models\AuditLog::write($request->user(), $action, $report, ['status' => $data['status']], $request->ip());
+        $metrics->forgetDashboardCache();
 
         return back()->with('status', 'Report updated.');
     }
@@ -259,7 +297,14 @@ class PanelController extends Controller
             ->paginate(25)
             ->withQueryString();
 
-        return view('admin.bans', ['bans' => $bans, 'state' => $state, 'q' => $q]);
+        $summary = [
+            'active' => Ban::query()->whereNull('lifted_at')->where(fn ($query) => $query->where('permanent', true)->orWhere('banned_until', '>', now())->orWhereNull('banned_until'))->count(),
+            'permanent' => Ban::query()->whereNull('lifted_at')->where('permanent', true)->count(),
+            'expired' => Ban::query()->whereNull('lifted_at')->where('permanent', false)->where('banned_until', '<', now())->count(),
+            'lifted' => Ban::query()->whereNotNull('lifted_at')->count(),
+        ];
+
+        return view('admin.bans', ['bans' => $bans, 'state' => $state, 'q' => $q, 'summary' => $summary]);
     }
 
     public function matches(Request $request): View
@@ -328,7 +373,7 @@ class PanelController extends Controller
         ]);
     }
 
-    public function reviseBan(Request $request, \App\Models\Ban $ban, SafetyService $safety): RedirectResponse
+    public function reviseBan(Request $request, \App\Models\Ban $ban, SafetyService $safety, AdminMetrics $metrics): RedirectResponse
     {
         if ($redirect = $this->freshGoogle($request)) {
             return $redirect;
@@ -346,6 +391,7 @@ class PanelController extends Controller
         } else {
             $safety->reviseBan($ban, $request->user(), now()->addHours((int) ($data['hours'] ?? 24)), $request->ip());
         }
+        $metrics->forgetDashboardCache();
 
         return back()->with('status', 'Ban updated.');
     }
@@ -358,7 +404,7 @@ class PanelController extends Controller
         ]);
     }
 
-    public function updateSettings(Request $request): RedirectResponse
+    public function updateSettings(Request $request, AdminMetrics $metrics): RedirectResponse
     {
         if ($redirect = $this->freshGoogle($request)) {
             return $redirect;
@@ -379,29 +425,9 @@ class PanelController extends Controller
         \App\Models\AuditLog::write($request->user(), 'update_settings', $settings, [
             'preference_matching' => $settings->preference_matching,
         ], $request->ip());
+        $metrics->forgetDashboardCache();
 
         return back()->with('status', 'Settings saved.');
-    }
-
-    private function visitTrend()
-    {
-        try {
-            $rows = DailyMetric::query()
-                ->where('metric', 'visits')
-                ->where('dimension', '')
-                ->where('date', '>=', now()->subDays(6)->toDateString())
-                ->orderBy('date')
-                ->get()
-                ->keyBy(fn ($row) => $row->date->toDateString());
-        } catch (\Throwable) {
-            return collect();
-        }
-
-        return collect(range(6, 0))->map(function (int $daysAgo) use ($rows) {
-            $date = now()->subDays($daysAgo)->toDateString();
-
-            return ['label' => $date, 'value' => (int) ($rows[$date]->value ?? 0)];
-        });
     }
 
     private function auditQuery(Request $request)
@@ -422,55 +448,5 @@ class PanelController extends Controller
             ->when($request->filled('from'), fn ($query) => $query->where('created_at', '>=', $request->date('from')))
             ->when($request->filled('to'), fn ($query) => $query->where('created_at', '<=', $request->date('to')->endOfDay()))
             ->latest('id');
-    }
-
-    private function freshGoogle(Request $request): ?RedirectResponse
-    {
-        if (! app()->environment('production') && ! config('services.google.client_id')) {
-            return null;
-        }
-        $at = (int) $request->session()->get('google_authenticated_at', 0);
-        if ($at >= now()->subHours(12)->getTimestamp()) {
-            return null;
-        }
-        $previous = url()->previous();
-        $prevHost = parse_url($previous, PHP_URL_HOST);
-        $intended = ($prevHost && strcasecmp($prevHost, $request->getHost()) === 0)
-            ? $previous
-            : route('admin.dashboard');
-        $request->session()->put('url.intended', $intended);
-
-        return redirect()->route('auth.google.stepup');
-    }
-
-    private function stats(): array
-    {
-        $connected = MatchEvent::query()->where('type', MatchEvent::CONNECTED);
-        $failed = MatchEvent::query()->where('type', MatchEvent::FAILED);
-        $samples = VideoMatch::query()
-            ->whereNotNull('connected_at')
-            ->whereNotNull('ended_at')
-            ->latest()
-            ->limit(100)
-            ->get(['connected_at', 'ended_at']);
-        $avg = $samples->isEmpty()
-            ? 0
-            : (int) round($samples->avg(fn (VideoMatch $match) => $match->connected_at->diffInSeconds($match->ended_at, true)));
-
-        return [
-            'users' => User::query()->count(),
-            'online' => User::query()->where('last_seen_at', '>=', now()->subMinutes(2))->count(),
-            'searching' => User::query()->where('status', User::SEARCHING)->count(),
-            'active_calls' => VideoMatch::query()->whereIn('status', [VideoMatch::CONNECTING, VideoMatch::CONNECTED])->count(),
-            'calls_today' => VideoMatch::query()->where('created_at', '>=', now()->startOfDay())->count(),
-            'successful' => (clone $connected)->count(),
-            'failed' => (clone $failed)->count(),
-            'avg_seconds' => $avg,
-            'pending_reports' => Report::query()->where('status', Report::PENDING)->count(),
-            'active_bans' => User::query()->where('status', User::BANNED)->count(),
-            'dau' => AnalyticsEvent::query()->where('created_at', '>=', now()->subDay())->distinct()->count('user_id'),
-            'mau' => AnalyticsEvent::query()->where('created_at', '>=', now()->subDays(30))->distinct()->count('user_id'),
-            'registrations' => AnalyticsEvent::query()->whereIn('name', ['signup_completed', 'registration'])->where('created_at', '>=', now()->subDays(30))->count(),
-        ];
     }
 }

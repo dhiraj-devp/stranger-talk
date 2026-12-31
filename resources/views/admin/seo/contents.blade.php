@@ -4,7 +4,7 @@
     <h1>Content</h1>
     <nav class="tabs" aria-label="Content type">
         <a href="{{ route('admin.content') }}" @class(['is-on' => $type === ''])>All</a>
-        @foreach (['page' => 'Pages', 'post' => 'Posts', 'guide' => 'Guides'] as $value => $label)
+        @foreach (['page' => 'Pages', 'post' => 'Posts', 'guide' => 'Guides', 'faq' => 'FAQ', 'glossary' => 'Glossary'] as $value => $label)
             <a href="{{ route('admin.content', ['type' => $value]) }}" @class(['is-on' => $type === $value])>{{ $label }}</a>
         @endforeach
     </nav>

@@ -21,7 +21,7 @@
                 @else
                     <span class="lead">No file yet. The site name is shown instead.</span>
                 @endif
-                <input type="file" name="{{ $name }}" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.ico">
+                <input type="file" name="{{ $name }}" accept="image/png,image/jpeg,image/webp,image/gif,.ico">
             </label>
         @endforeach
         <h2>Name and text</h2>
@@ -54,7 +54,7 @@
                     <img src="{{ $url }}" alt="" height="40">
                     <span class="check"><input type="checkbox" name="remove_{{ $name }}" value="1"> Remove current file</span>
                 @endif
-                <input type="file" name="{{ $name }}" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.ico">
+                <input type="file" name="{{ $name }}" accept="image/png,image/jpeg,image/webp,image/gif,.ico">
             </label>
         @endforeach
         <h2>Social profiles</h2>

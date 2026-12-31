@@ -1,6 +1,14 @@
 @php
     $role = auth()->user()->staffRole();
     $crumb = trim($__env->yieldContent('crumb')) ?: 'Overview';
+    $analyticsSection = request()->routeIs('admin.analytics') ? request()->route('section', 'overview') : '';
+    $analyticsGroup = match ($analyticsSection) {
+        'traffic', 'acquisition', 'geography', 'devices', 'content' => 'traffic',
+        'funnel' => 'funnel',
+        'calls' => 'calls',
+        'moderation' => 'moderation',
+        default => 'overview',
+    };
 @endphp
 <!DOCTYPE html>
 <html lang="en">
@@ -16,60 +24,59 @@
     <div class="console">
         <aside class="side" id="side">
             @include('partials.brand', ['href' => $role === 'analyst' ? route('admin.analytics') : route('admin.dashboard')])
+
             @if ($role !== 'analyst')
-                <p class="side-label">Command center</p>
-                <nav aria-label="Command center">
+                <p class="side-label">Dashboard</p>
+                <nav aria-label="Dashboard">
                     <a href="{{ route('admin.dashboard') }}" @class(['is-on' => request()->routeIs('admin.dashboard')])>Overview</a>
                     <a href="{{ route('admin.live') }}" @class(['is-on' => request()->routeIs('admin.live')])>Live operations</a>
                 </nav>
-                <p class="side-label">User management</p>
+
+                <p class="side-label">Users</p>
                 <nav aria-label="Users">
                     <a href="{{ route('admin.users') }}" @class(['is-on' => request()->routeIs('admin.users*') && request('role') !== 'admin'])>All users</a>
                     <a href="{{ route('admin.users', ['role' => 'admin']) }}" @class(['is-on' => request()->routeIs('admin.users') && request('role') === 'admin'])>Admin accounts</a>
-                    <a href="{{ route('admin.bans') }}" @class(['is-on' => request()->routeIs('admin.bans')])>Bans</a>
                 </nav>
-                <p class="side-label">Trust and safety</p>
-                <nav aria-label="Trust and safety">
+            @endif
+
+            <p class="side-label">Analytics</p>
+            <nav aria-label="Analytics">
+                @foreach ([
+                    'overview' => 'Overview',
+                    'traffic' => 'Traffic',
+                    'funnel' => 'Funnel & retention',
+                    'calls' => 'Matching & calls',
+                    'moderation' => 'Moderation',
+                ] as $key => $label)
+                    <a href="{{ route('admin.analytics', ['section' => $key]) }}" @class(['is-on' => request()->routeIs('admin.analytics') && $analyticsGroup === $key])>{{ $label }}</a>
+                @endforeach
+            </nav>
+
+            @if ($role !== 'analyst')
+                <p class="side-label">Safety</p>
+                <nav aria-label="Safety">
                     <a href="{{ route('admin.reports') }}" @class(['is-on' => request()->routeIs('admin.reports*')])>Report queue @if ($pendingReports)<b>{{ $pendingReports }}</b>@endif</a>
-                    @if ($role === 'admin')
-                        <a href="{{ route('admin.audit', ['action' => 'resolve_report']) }}" @class(['is-on' => request('action') === 'resolve_report'])>Moderation history</a>
-                    @endif
-                </nav>
-                <p class="side-label">Match operations</p>
-                <nav aria-label="Matches">
+                    <a href="{{ route('admin.bans') }}" @class(['is-on' => request()->routeIs('admin.bans')])>Bans</a>
                     <a href="{{ route('admin.matches') }}" @class(['is-on' => request()->routeIs('admin.matches*')])>Match history</a>
                 </nav>
             @endif
-            <p class="side-label">Analytics</p>
-            <nav aria-label="Analytics">
-                @foreach (['overview' => 'Overview', 'traffic' => 'Traffic', 'acquisition' => 'Acquisition', 'funnel' => 'Funnel', 'calls' => 'Calls', 'geography' => 'Geography', 'devices' => 'Devices', 'content' => 'Content', 'moderation' => 'Moderation'] as $key => $label)
-                    <a href="{{ route('admin.analytics', ['section' => $key]) }}" @class(['is-on' => request()->routeIs('admin.analytics') && request()->route('section', 'overview') === $key])>{{ $label }}</a>
-                @endforeach
-            </nav>
+
             @if ($role === 'admin')
-                <p class="side-label">System</p>
-                <nav aria-label="System">
+                <p class="side-label">Administration</p>
+                <nav aria-label="Administration">
+                    <a href="{{ route('admin.settings') }}" @class(['is-on' => request()->routeIs('admin.settings')])>Settings & limits</a>
                     <a href="{{ route('admin.health') }}" @class(['is-on' => request()->routeIs('admin.health')])>System health</a>
-                    <a href="{{ route('admin.settings') }}#limits" @class(['is-on' => request()->routeIs('admin.settings')])>Rate limits</a>
-                </nav>
-                <p class="side-label">Website and SEO</p>
-                <nav aria-label="Website">
+                    <a href="{{ route('admin.audit') }}" @class(['is-on' => request()->routeIs('admin.audit')])>Audit trail</a>
                     <a href="{{ route('admin.seo') }}" @class(['is-on' => request()->routeIs('admin.seo')])>SEO audit</a>
-                    <a href="{{ route('admin.seo.edit') }}" @class(['is-on' => request()->routeIs('admin.seo.edit')])>Branding</a>
-                    <a href="{{ route('admin.content', ['type' => 'page']) }}">Pages</a>
-                    <a href="{{ route('admin.content', ['type' => 'post']) }}">Posts</a>
-                    <a href="{{ route('admin.content', ['type' => 'guide']) }}">Guides</a>
+                    <a href="{{ route('admin.seo.edit') }}" @class(['is-on' => request()->routeIs('admin.seo.edit')])>Branding & tracking</a>
+                    <a href="{{ route('admin.content') }}" @class(['is-on' => request()->routeIs('admin.content*')])>Content CMS</a>
                     <a href="{{ route('admin.media') }}" @class(['is-on' => request()->routeIs('admin.media')])>Media library</a>
                     <a href="{{ route('admin.redirects') }}" @class(['is-on' => request()->routeIs('admin.redirects')])>Redirects</a>
                     <a href="{{ route('admin.navigation') }}" @class(['is-on' => request()->routeIs('admin.navigation')])>Navigation</a>
                 </nav>
-                <p class="side-label">Governance</p>
-                <nav aria-label="Governance">
-                    <a href="{{ route('admin.settings') }}" @class(['is-on' => request()->routeIs('admin.settings')])>Matching and limits</a>
-                    <a href="{{ route('admin.audit') }}" @class(['is-on' => request()->routeIs('admin.audit') && request('action') !== 'resolve_report'])>Audit trail</a>
-                </nav>
             @endif
         </aside>
+
         <div class="main">
             <header class="top">
                 <button class="menu-toggle" id="menu-toggle" type="button" aria-expanded="false" aria-controls="side">Menu</button>
@@ -90,6 +97,7 @@
                     </div>
                 </details>
             </header>
+
             <div class="content">
                 @if (session('status'))<p class="flash" role="status">{{ session('status') }}</p>@endif
                 @if ($errors->any())

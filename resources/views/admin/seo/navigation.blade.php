@@ -2,7 +2,7 @@
 
 @section('content')
     <h1>Navigation</h1>
-    <p class="lead">Header and footer links. Order is the sort number. The sign-in button stays on the public header.</p>
+    <p class="lead">Header and footer link records. Order is the sort number. Note: public header/footer templates currently render hardcoded navigation links rather than these CMS rows.</p>
     <form class="panel stack" method="POST" action="{{ route('admin.navigation.store') }}">
         @csrf
         <label>Location

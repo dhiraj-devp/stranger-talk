@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Admin\Concerns\RequiresFreshGoogle;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Author;
@@ -26,6 +27,7 @@ use Illuminate\View\View;
 
 class SeoController extends Controller
 {
+    use RequiresFreshGoogle;
     public function overview(): View
     {
         $published = Content::query()->where('status', 'published');
@@ -121,9 +123,15 @@ class SeoController extends Controller
             $data['canonical_base'] = null;
         }
 
+        $site = SiteSetting::query()->first() ?? new SiteSetting(SiteSetting::defaults());
         $disallow = $request->boolean('robots_disallow_all');
         if ($disallow && $request->input('robots_confirm') !== 'BLOCK SITE') {
             return back()->withInput()->withErrors(['robots_confirm' => 'Type BLOCK SITE to hide the whole site from crawlers.']);
+        }
+        if ($disallow && ! $site->robots_disallow_all) {
+            if ($redirect = $this->freshGoogle($request)) {
+                return $redirect;
+            }
         }
         $data['robots_disallow_all'] = $disallow;
 
@@ -153,7 +161,6 @@ class SeoController extends Controller
             }
         }
 
-        $site = SiteSetting::query()->first() ?? new SiteSetting(SiteSetting::defaults());
         $site->fill($data)->save();
         SiteSetting::forgetCache();
         if (! app()->environment('testing')) {
@@ -173,7 +180,7 @@ class SeoController extends Controller
         $type = (string) request()->query('type', '');
 
         return view('admin.seo.contents', [
-            'contents' => Content::query()->when(in_array($type, ['page', 'post', 'guide', 'faq'], true), fn ($query) => $query->where('type', $type))->latest('updated_at')->paginate(20)->withQueryString(),
+            'contents' => Content::query()->when(in_array($type, ['page', 'post', 'guide', 'faq', 'glossary'], true), fn ($query) => $query->where('type', $type))->latest('updated_at')->paginate(20)->withQueryString(),
             'type' => $type,
             'categories' => ContentCategory::query()->orderBy('name')->get(),
             'tags' => Tag::query()->orderBy('name')->get(),
