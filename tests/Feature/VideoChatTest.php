@@ -20,6 +20,27 @@ class VideoChatTest extends TestCase
         $this->post('/login')->assertMethodNotAllowed();
     }
 
+    public function test_homepage_start_video_chat_ctas_go_directly_to_google_while_keeping_login_page(): void
+    {
+        $this->get('/')
+            ->assertOk()
+            ->assertSee('href="'.route('auth.google').'" rel="nofollow">Start Video Chat</a>', false)
+            ->assertSee('href="'.route('auth.google').'" rel="nofollow">Start Random Video Chat</a>', false)
+            ->assertSee('href="'.route('login').'">Sign In</a>', false);
+
+        // /login remains available for future sign-in methods.
+        $this->get('/login')->assertOk()->assertSee('Continue with Google');
+
+        // Custom admin-configured header CTA (other than /login) is preserved.
+        $site = \App\Models\SiteSetting::current();
+        $site->forceFill(['header_cta_url' => '/random-video-chat'])->save();
+        \App\Models\SiteSetting::forgetCache();
+
+        $this->get('/')
+            ->assertOk()
+            ->assertSee('href="/random-video-chat"', false);
+    }
+
     public function test_login_and_logout(): void
     {
         $user = User::factory()->create(['name' => 'Sam']);

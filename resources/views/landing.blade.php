@@ -9,7 +9,7 @@
                 <h1>Random Video Chat in India – Meet New People Online</h1>
                 <p>Looking to meet someone new in India? Koko Meet brings people together through spontaneous one-to-one video conversations. Sign in, connect with one available person, and start a face-to-face conversation. Talk, discover new perspectives, and move on whenever you want.</p>
                 <div class="hero-actions">
-                    <a class="btn btn-primary" href="{{ route('login') }}">Start Random Video Chat</a>
+                    <a class="btn btn-primary" href="{{ route('auth.google') }}" rel="nofollow">Start Random Video Chat</a>
                     <a class="btn btn-ghost" href="#how">How It Works</a>
                 </div>
                 <ul class="trust">
@@ -127,7 +127,7 @@
         <section class="final">
             <h2>Your Next Conversation Could Start Here</h2>
             <p>Meet someone new through a one-to-one random video conversation. Sign in and see who is available.</p>
-            <a class="btn btn-primary" href="{{ route('login') }}">Start Random Video Chat</a>
+            <a class="btn btn-primary" href="{{ route('auth.google') }}" rel="nofollow">Start Random Video Chat</a>
         </section>
     </main>
     @include('partials.public-footer')

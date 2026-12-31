@@ -10,8 +10,19 @@
         <a href="{{ route('blog') }}">Blog</a>
     </nav>
     <div class="nav-actions">
+        @php
+            $ctaUrl = $brand->header_cta_url;
+            $isDefaultLoginCta = ! $ctaUrl || rtrim((string) $ctaUrl, '/') === '/login';
+            $headerCtaHref = $isDefaultLoginCta
+                ? (auth()->check() ? route('home') : route('auth.google'))
+                : $ctaUrl;
+        @endphp
         <a class="nav-signin" href="{{ route('login') }}">Sign In</a>
-        <a class="btn btn-primary" href="{{ $brand->header_cta_url ?: route('login') }}">{{ $brand->header_cta_label ?: 'Start Video Chat' }}</a>
+        @if ($isDefaultLoginCta && auth()->guest())
+            <a class="btn btn-primary" href="{{ $headerCtaHref }}" rel="nofollow">{{ $brand->header_cta_label ?: 'Start Video Chat' }}</a>
+        @else
+            <a class="btn btn-primary" href="{{ $headerCtaHref }}">{{ $brand->header_cta_label ?: 'Start Video Chat' }}</a>
+        @endif
     </div>
     <details class="nav-menu">
         <summary aria-label="Open menu">
