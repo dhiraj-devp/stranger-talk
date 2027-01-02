@@ -21,13 +21,6 @@
         </div>
     @endif
 
-    @if ($needsStepUp ?? false)
-        <div class="gap-note card-actions">
-            <span><strong>Google verification required to save:</strong> Verify your identity once before entering your SMTP password so the form isn't reset on redirect.</span>
-            <a class="btn btn-sm" href="{{ route('auth.google.stepup') }}">Verify with Google</a>
-        </div>
-    @endif
-
     <form class="panel stack mb" method="POST" action="{{ route('admin.mail.update') }}" data-dirty data-confirm="Save mail settings?">
         @csrf
 
@@ -82,7 +75,6 @@
 
         <div class="card-actions">
             <button type="submit">Save settings</button>
-            <span class="sub">Requires Google verification within 12h when enabled.</span>
         </div>
     </form>
 

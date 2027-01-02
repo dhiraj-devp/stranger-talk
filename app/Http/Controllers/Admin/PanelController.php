@@ -436,26 +436,18 @@ class PanelController extends Controller
         return back()->with('status', 'Settings saved.');
     }
 
-    public function mailSettings(Request $request, MailSettingsService $mailSettings): View
+    public function mailSettings(MailSettingsService $mailSettings): View
     {
-        $needsStepUp = (app()->environment('production') || config('services.google.client_id'))
-            && (int) $request->session()->get('google_authenticated_at', 0) < now()->subHours(12)->getTimestamp();
-
         $mail = $mailSettings->resolved();
 
         return view('admin.mail', [
             'mail' => $mail,
-            'needsStepUp' => $needsStepUp,
             'decryptFailed' => (bool) ($mail['decrypt_failed'] ?? false),
         ]);
     }
 
     public function updateMailSettings(Request $request, MailSettingsService $mailSettings): RedirectResponse
     {
-        if ($redirect = $this->freshGoogle($request)) {
-            return $redirect;
-        }
-
         $data = $request->validate([
             'mailer' => ['required', 'in:smtp,log'],
             'host' => ['required', 'string', 'max:255'],

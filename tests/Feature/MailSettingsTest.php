@@ -95,25 +95,18 @@ class MailSettingsTest extends TestCase
             ->assertDontSee('style="', false);
     }
 
-    public function test_mail_settings_require_fresh_google_encrypt_preserve_and_clear_password(): void
+    public function test_mail_settings_encrypt_preserve_and_clear_password_without_google_step_up(): void
     {
         $admin = $this->makeStaff('admin');
         config(['services.google.client_id' => 'test-client']);
 
         $payload = $this->baseMailPayload();
 
-        // Stale Google session redirects to step-up before saving.
+        // Authenticated admin saves directly without Google step-up redirect.
         $this->actingAs($admin)
             ->from('/admin/mail')
             ->post('/admin/mail', $payload)
-            ->assertRedirect(route('auth.google.stepup'))
-            ->assertSessionHasErrors('google');
-
-        // Fresh Google session saves encrypted password.
-        $this->actingAs($admin)
-            ->withSession(['google_authenticated_at' => now()->getTimestamp()])
-            ->post('/admin/mail', $payload)
-            ->assertRedirect()
+            ->assertRedirect('/admin/mail')
             ->assertSessionHas('status', 'Mail settings saved.');
 
         // Raw DB value MUST NOT contain plaintext SMTP password and must match encrypted:array cast.
@@ -122,11 +115,13 @@ class MailSettingsTest extends TestCase
         $this->assertStringNotContainsString('SuperSecretSmtpPass!99', $raw);
         $this->assertSame('SuperSecretSmtpPass!99', PlatformSetting::current()->mail_settings['password']);
 
-        // UI shows SMTP configured badge and never displays password.
+        // UI shows SMTP configured badge, no Google verification banner, and never displays password.
         $this->actingAs($admin)->get('/admin/mail')
             ->assertOk()
             ->assertSee('SMTP configured')
             ->assertSee('Saved')
+            ->assertDontSee('Google verification required')
+            ->assertDontSee('Verify with Google')
             ->assertDontSee('SuperSecretSmtpPass!99');
 
         // Audit log must NOT contain the password.
@@ -138,7 +133,6 @@ class MailSettingsTest extends TestCase
         $payload['password'] = '';
         $payload['from_name'] = 'Koko Meet Team';
         $this->actingAs($admin)
-            ->withSession(['google_authenticated_at' => now()->getTimestamp()])
             ->post('/admin/mail', $payload)
             ->assertRedirect();
         $fresh = PlatformSetting::current()->fresh()->mail_settings;
@@ -150,7 +144,6 @@ class MailSettingsTest extends TestCase
         // Explicit clear removes password and flips status to SMTP password missing.
         $payload['clear_password'] = '1';
         $this->actingAs($admin)
-            ->withSession(['google_authenticated_at' => now()->getTimestamp()])
             ->post('/admin/mail', $payload)
             ->assertRedirect();
         $this->assertSame('', PlatformSetting::current()->fresh()->mail_settings['password']);
