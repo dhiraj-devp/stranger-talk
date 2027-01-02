@@ -293,4 +293,22 @@ class MailSettingsTest extends TestCase
         Mail::assertSent(NewUserRegisteredMail::class, 1);
         $this->assertSame(4, AuditLog::query()->where('action', 'test_mail_settings')->count());
     }
+
+    public function test_update_mail_settings_overwrites_undecryptable_payload_cleanly(): void
+    {
+        $admin = $this->makeStaff('admin');
+        PlatformSetting::current();
+        DB::table('platform_settings')->update(['mail_settings' => 'not-valid-encrypted-payload-from-other-key']);
+
+        $this->actingAs($admin)->get('/admin/mail')
+            ->assertOk()
+            ->assertSee('could not be decrypted');
+
+        $this->actingAs($admin)
+            ->post('/admin/mail', $this->baseMailPayload())
+            ->assertRedirect()
+            ->assertSessionHas('status', 'Mail settings saved.');
+
+        $this->assertSame('SuperSecretSmtpPass!99', PlatformSetting::current()->fresh()->mail_settings['password']);
+    }
 }

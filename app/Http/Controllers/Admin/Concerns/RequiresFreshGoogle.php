@@ -25,6 +25,8 @@ trait RequiresFreshGoogle
             : route('admin.dashboard');
         $request->session()->put('url.intended', $intended);
 
-        return redirect()->route('auth.google.stepup');
+        return redirect()->route('auth.google.stepup')->withErrors([
+            'google' => 'Please verify your identity with Google first, then submit the form again.',
+        ]);
     }
 }

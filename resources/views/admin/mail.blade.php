@@ -15,6 +15,19 @@
         </div>
     </div>
 
+    @if ($decryptFailed ?? false)
+        <div class="errors" role="alert">
+            <p><strong>Saved mail settings could not be decrypted</strong> (the stored value was likely encrypted with a different <code>APP_KEY</code>). Re-enter your SMTP settings and password below, then click <strong>Save mail settings</strong> to overwrite it cleanly.</p>
+        </div>
+    @endif
+
+    @if ($needsStepUp ?? false)
+        <div class="gap-note card-actions">
+            <span><strong>Google verification required to save:</strong> Verify your identity once before entering your SMTP password so the form isn't reset on redirect.</span>
+            <a class="btn btn-sm" href="{{ route('auth.google.stepup') }}">Verify with Google</a>
+        </div>
+    @endif
+
     <form class="panel stack mb" method="POST" action="{{ route('admin.mail.update') }}" data-dirty data-confirm="Save mail settings and email templates?">
         @csrf
 
