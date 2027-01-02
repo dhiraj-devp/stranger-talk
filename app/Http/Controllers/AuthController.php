@@ -55,6 +55,7 @@ class AuthController extends Controller
         }
         $request->user()->forceFill(['status' => User::ACTIVE, 'last_seen_at' => now()])->save();
         app(AnalyticsRecorder::class)->track($request->user(), 'login');
+        app(\App\Services\MailSettingsService::class)->notifyWelcomeBack($request->user());
 
         return redirect()->route('home');
     }
@@ -97,6 +98,9 @@ class AuthController extends Controller
             \Illuminate\Support\Facades\Log::warning('Verification email could not be sent.');
         }
         app(AnalyticsRecorder::class)->track($user, 'registration');
+        $mailService = app(\App\Services\MailSettingsService::class);
+        $mailService->notifyNewRegistration($user, 'email');
+        $mailService->notifyWelcome($user);
 
         return redirect()->route('home');
     }

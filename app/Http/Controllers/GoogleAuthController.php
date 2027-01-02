@@ -96,8 +96,13 @@ class GoogleAuthController extends Controller
         $user->forceFill(['status' => 'active', 'last_seen_at' => now()])->save();
         request()->session()->put('google_authenticated_at', now()->getTimestamp());
         app(AnalyticsRecorder::class)->track($user, 'login');
+        $mailService = app(\App\Services\MailSettingsService::class);
         if ($user->wasRecentlyCreated) {
             app(AnalyticsRecorder::class)->track($user, 'signup_completed');
+            $mailService->notifyNewRegistration($user, 'google');
+            $mailService->notifyWelcome($user);
+        } else {
+            $mailService->notifyWelcomeBack($user);
         }
 
         if (! $user->profileComplete()) {

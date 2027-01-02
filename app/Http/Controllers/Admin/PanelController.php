@@ -13,9 +13,12 @@ use App\Models\Report;
 use App\Models\User;
 use App\Models\VideoMatch;
 use App\Services\AdminMetrics;
+use App\Services\MailSettingsService;
 use App\Services\SafetyService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\View\View;
 
 class PanelController extends Controller
@@ -425,9 +428,135 @@ class PanelController extends Controller
         \App\Models\AuditLog::write($request->user(), 'update_settings', $settings, [
             'preference_matching' => $settings->preference_matching,
         ], $request->ip());
+        Cache::forget('platform.settings.row');
         $metrics->forgetDashboardCache();
 
         return back()->with('status', 'Settings saved.');
+    }
+
+    public function mailSettings(MailSettingsService $mailSettings): View
+    {
+        return view('admin.mail', [
+            'mail' => $mailSettings->resolved(),
+        ]);
+    }
+
+    public function updateMailSettings(Request $request, MailSettingsService $mailSettings): RedirectResponse
+    {
+        if ($redirect = $this->freshGoogle($request)) {
+            return $redirect;
+        }
+
+        $data = $request->validate([
+            'mailer' => ['required', 'in:smtp,log'],
+            'host' => ['required', 'string', 'max:255'],
+            'port' => ['required', 'integer', 'min:1', 'max:65535'],
+            'encryption' => ['required', 'in:ssl,tls,none'],
+            'username' => ['nullable', 'string', 'max:255'],
+            'password' => ['nullable', 'string', 'max:255'],
+            'clear_password' => ['nullable', 'boolean'],
+            'from_address' => ['required', 'email', 'max:255'],
+            'from_name' => ['required', 'string', 'max:120'],
+            'notify_new_registration' => ['nullable', 'boolean'],
+            'notify_email' => ['required', 'email', 'max:255'],
+            'welcome_enabled' => ['nullable', 'boolean'],
+            'welcome_subject' => ['required', 'string', 'max:140'],
+            'welcome_body' => ['required', 'string', 'max:4000'],
+            'welcome_back_enabled' => ['nullable', 'boolean'],
+            'welcome_back_subject' => ['required', 'string', 'max:140'],
+            'welcome_back_body' => ['required', 'string', 'max:4000'],
+        ]);
+
+        $settings = \App\Models\PlatformSetting::current();
+        $existing = is_array($settings->mail_settings) ? $settings->mail_settings : [];
+
+        $password = (string) ($existing['password'] ?? '');
+        if ($request->boolean('clear_password')) {
+            $password = '';
+        } elseif (($data['password'] ?? '') !== '') {
+            $password = (string) $data['password'];
+        }
+
+        $settings->fill([
+            'mail_settings' => [
+                'mailer' => $data['mailer'],
+                'host' => trim($data['host']),
+                'port' => (int) $data['port'],
+                'encryption' => $data['encryption'],
+                'username' => trim((string) ($data['username'] ?? '')),
+                'password' => $password,
+                'from_address' => trim($data['from_address']),
+                'from_name' => trim($data['from_name']),
+                'notify_new_registration' => $request->boolean('notify_new_registration'),
+                'notify_email' => trim($data['notify_email']),
+                'welcome_enabled' => $request->boolean('welcome_enabled'),
+                'welcome_subject' => trim($data['welcome_subject']),
+                'welcome_body' => trim($data['welcome_body']),
+                'welcome_back_enabled' => $request->boolean('welcome_back_enabled'),
+                'welcome_back_subject' => trim($data['welcome_back_subject']),
+                'welcome_back_body' => trim($data['welcome_back_body']),
+            ],
+        ])->save();
+
+        $mailSettings->forgetCache();
+        $mailSettings->apply($settings);
+
+        AuditLog::write($request->user(), 'update_mail_settings', $settings, [
+            'mailer' => $data['mailer'],
+            'host' => trim($data['host']),
+            'port' => (int) $data['port'],
+            'encryption' => $data['encryption'],
+            'notify_new_registration' => $request->boolean('notify_new_registration'),
+            'notify_email' => trim($data['notify_email']),
+            'welcome_enabled' => $request->boolean('welcome_enabled'),
+            'welcome_back_enabled' => $request->boolean('welcome_back_enabled'),
+            'password_changed' => $request->boolean('clear_password') || (($data['password'] ?? '') !== ''),
+        ], $request->ip());
+
+        return back()->with('status', 'Mail settings saved.');
+    }
+
+    public function sendTestMail(Request $request, MailSettingsService $mailSettings): RedirectResponse
+    {
+        $cfg = $mailSettings->resolved();
+        $data = $request->validate([
+            'test_email' => ['nullable', 'email', 'max:255'],
+            'template' => ['nullable', 'in:smtp,welcome,welcome_back,registration_alert'],
+        ]);
+        $recipient = trim((string) ($data['test_email'] ?: $cfg['notify_email']));
+        $template = (string) ($data['template'] ?? 'smtp');
+
+        try {
+            $mailSettings->apply();
+            $user = $request->user();
+            if ($template === 'welcome') {
+                $mail = $mailSettings->buildGreetingMail($user, (string) $cfg['welcome_subject'], (string) $cfg['welcome_body'], 'Start Video Chat', route('home'), 'Welcome to your account');
+                Mail::to($recipient)->send($mail);
+            } elseif ($template === 'welcome_back') {
+                $mail = $mailSettings->buildGreetingMail($user, (string) $cfg['welcome_back_subject'], (string) $cfg['welcome_back_body'], 'Open Koko Meet', route('home'), 'Sign-in confirmation');
+                Mail::to($recipient)->send($mail);
+            } elseif ($template === 'registration_alert') {
+                Mail::to($recipient)->send(new \App\Mail\NewUserRegisteredMail($user, 'test'));
+            } else {
+                Mail::raw(
+                    "This is a test email from Koko Meet Admin.\n\nIf you received this message, SMTP settings are working correctly.",
+                    function ($message) use ($recipient) {
+                        $message->to($recipient)->subject('Koko Meet — SMTP test email');
+                    }
+                );
+            }
+        } catch (\Throwable $e) {
+            return back()->withErrors([
+                'test_email' => 'Could not send test email: '.mb_substr($e->getMessage(), 0, 200),
+            ]);
+        }
+
+        AuditLog::write($request->user(), 'test_mail_settings', null, [
+            'recipient' => $recipient,
+            'template' => $template,
+        ], $request->ip());
+
+        return back()->with('status', "Test email sent to {$recipient}.");
     }
 
     private function auditQuery(Request $request)

@@ -65,6 +65,7 @@
                 <p class="side-label">Administration</p>
                 <nav aria-label="Administration">
                     <a href="{{ route('admin.settings') }}" @class(['is-on' => request()->routeIs('admin.settings')])>Settings & limits</a>
+                    <a href="{{ route('admin.mail') }}" @class(['is-on' => request()->routeIs('admin.mail*')])>Mail settings</a>
                     <a href="{{ route('admin.health') }}" @class(['is-on' => request()->routeIs('admin.health')])>System health</a>
                     <a href="{{ route('admin.audit') }}" @class(['is-on' => request()->routeIs('admin.audit')])>Audit trail</a>
                     <a href="{{ route('admin.seo') }}" @class(['is-on' => request()->routeIs('admin.seo')])>SEO audit</a>

@@ -30,6 +30,7 @@ class AppServiceProvider extends ServiceProvider
                     if (is_array($settings->limits)) {
                         config(['platform.limits' => array_merge(config('platform.limits'), $settings->limits)]);
                     }
+                    app(\App\Services\MailSettingsService::class)->apply($settings);
                 }
             } catch (\Throwable) {
             }

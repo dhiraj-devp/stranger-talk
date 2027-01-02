@@ -123,6 +123,9 @@ Route::middleware(['auth', 'active'])->prefix('admin')->name('admin.')->group(fu
     Route::delete('/users/{user}', [PanelController::class, 'destroy'])->name('users.destroy');
     Route::get('/settings', [PanelController::class, 'settings'])->name('settings');
     Route::post('/settings', [PanelController::class, 'updateSettings'])->name('settings.update');
+    Route::get('/mail', [PanelController::class, 'mailSettings'])->name('mail');
+    Route::post('/mail', [PanelController::class, 'updateMailSettings'])->name('mail.update');
+    Route::post('/mail/test', [PanelController::class, 'sendTestMail'])->name('mail.test');
     Route::get('/audit', [PanelController::class, 'audit'])->name('audit');
     Route::get('/audit/export', [PanelController::class, 'exportAudit'])->name('audit.export');
     Route::get('/health', [PanelController::class, 'health'])->name('health');
