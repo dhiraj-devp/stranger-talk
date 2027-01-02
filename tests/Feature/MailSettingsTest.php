@@ -327,4 +327,277 @@ class MailSettingsTest extends TestCase
         $this->assertStringNotContainsString('SuperSecretSmtpPass!99', $error);
         $this->assertStringNotContainsString('AUTH FAILED', $error);
     }
+
+    public function test_email_template_routes_are_admin_only_and_csp_safe(): void
+    {
+        $member = $this->makeStaff('member');
+        $analyst = $this->makeStaff('analyst');
+        $moderator = $this->makeStaff('moderator');
+        $admin = $this->makeStaff('admin');
+
+        $this->get('/admin/mail?tab=templates')->assertRedirect('/login');
+        $this->post('/admin/mail/templates/welcome', [])->assertRedirect('/login');
+        $this->post('/admin/mail/templates/welcome/reset')->assertRedirect('/login');
+        $this->post('/admin/mail/templates/welcome/preview', [])->assertRedirect('/login');
+
+        foreach ([$member, $analyst, $moderator] as $user) {
+            $this->actingAs($user)->get('/admin/mail?tab=templates')->assertForbidden();
+            $this->actingAs($user)->post('/admin/mail/templates/welcome', [])->assertForbidden();
+            $this->actingAs($user)->post('/admin/mail/templates/welcome/reset')->assertForbidden();
+            $this->actingAs($user)->post('/admin/mail/templates/welcome/preview', [])->assertForbidden();
+            $this->actingAs($user)->post('/admin/mail/templates/login', [])->assertForbidden();
+        }
+
+        // Unknown template key returns 404.
+        $this->actingAs($admin)->post('/admin/mail/templates/unknown', [])->assertNotFound();
+
+        $this->actingAs($admin)->get('/admin/mail?tab=templates')
+            ->assertOk()
+            ->assertSee('Welcome Email')
+            ->assertSee('Login Notification')
+            ->assertSee('{{user_name}}', false)
+            ->assertSee('{{user_email}}', false)
+            ->assertSee('{{app_name}}', false)
+            ->assertSee('{{login_time}}', false)
+            ->assertSee('sandbox=""', false)
+            ->assertSee('Restore default template')
+            ->assertSee('mail-templates.js', false)
+            ->assertDontSee('style="', false);
+    }
+
+    public function test_saving_resetting_templates_preserves_smtp_settings_and_vice_versa(): void
+    {
+        $admin = $this->makeStaff('admin');
+
+        // Configure SMTP first.
+        $this->actingAs($admin)
+            ->post('/admin/mail', $this->baseMailPayload())
+            ->assertRedirect();
+
+        // Save custom welcome template.
+        $this->actingAs($admin)
+            ->post('/admin/mail/templates/welcome', [
+                'subject' => 'Hey {{user_name}}, welcome to {{app_name}}',
+                'heading' => 'Hello {{user_name}}!',
+                'body' => '<h2>Getting started</h2><p>Your account <strong>{{user_email}}</strong> is active.</p><ul><li>Set up profile</li></ul><p><a href="https://kokomeet.live/safety">Safety guide</a></p>',
+                'cta_text' => 'Start Chatting',
+                'cta_url' => '/home',
+            ])
+            ->assertRedirect('/admin/mail?tab=templates')
+            ->assertSessionHas('status', 'Welcome Email template saved.');
+
+        $stored = PlatformSetting::current()->fresh()->mail_settings;
+        $this->assertSame('smtp.hostinger.com', $stored['host']);
+        $this->assertSame(465, $stored['port']);
+        $this->assertSame('SuperSecretSmtpPass!99', $stored['password']);
+        $this->assertSame('Hey {{user_name}}, welcome to {{app_name}}', $stored['templates']['welcome']['subject']);
+
+        // Updating SMTP settings afterwards must NOT erase custom templates.
+        $this->actingAs($admin)
+            ->post('/admin/mail', $this->baseMailPayload(['password' => '', 'from_name' => 'Koko Meet Live']))
+            ->assertRedirect();
+
+        $afterSmtp = PlatformSetting::current()->fresh()->mail_settings;
+        $this->assertSame('SuperSecretSmtpPass!99', $afterSmtp['password']);
+        $this->assertSame('Koko Meet Live', $afterSmtp['from_name']);
+        $this->assertSame('Hey {{user_name}}, welcome to {{app_name}}', $afterSmtp['templates']['welcome']['subject']);
+
+        // Save custom login template too, then reset welcome only.
+        $this->actingAs($admin)
+            ->post('/admin/mail/templates/login', [
+                'subject' => 'New login on {{app_name}}',
+                'heading' => 'Signed in at {{login_time}}',
+                'body' => '<p>Hi {{user_name}}, signed in as {{user_email}}.</p>',
+                'cta_text' => '',
+                'cta_url' => '',
+            ])
+            ->assertRedirect('/admin/mail?tab=templates');
+
+        $this->actingAs($admin)
+            ->post('/admin/mail/templates/welcome/reset')
+            ->assertRedirect('/admin/mail?tab=templates')
+            ->assertSessionHas('status', 'Welcome Email template restored to default.');
+
+        $service = app(MailSettingsService::class);
+        $this->assertFalse($service->getTemplate('welcome')['is_custom']);
+        $this->assertTrue($service->getTemplate('login')['is_custom']);
+        $this->assertSame('SuperSecretSmtpPass!99', PlatformSetting::current()->fresh()->mail_settings['password']);
+
+        // Audit records never leak credentials.
+        $audits = AuditLog::query()->whereIn('action', ['update_email_template', 'reset_email_template'])->get();
+        $this->assertSame(3, $audits->count());
+        $this->assertStringNotContainsString('SuperSecretSmtpPass!99', $audits->toJson());
+    }
+
+    public function test_template_validation_sanitization_escaping_no_blade_eval_and_preview_safety(): void
+    {
+        $admin = $this->makeStaff('admin');
+        $service = app(MailSettingsService::class);
+        $this->actingAs($admin)->post('/admin/mail', $this->baseMailPayload())->assertRedirect();
+
+        // Reject unsafe CTA URL and cta_text without cta_url.
+        $this->actingAs($admin)
+            ->post('/admin/mail/templates/welcome', [
+                'subject' => 'Hi',
+                'heading' => 'Hi',
+                'body' => '<p>Body</p>',
+                'cta_text' => 'Click',
+                'cta_url' => 'javascript:alert(1)',
+            ])
+            ->assertSessionHasErrors('cta_url');
+
+        $this->actingAs($admin)
+            ->post('/admin/mail/templates/welcome', [
+                'subject' => 'Hi',
+                'heading' => 'Hi',
+                'body' => '<p>Body</p>',
+                'cta_text' => 'Click',
+                'cta_url' => '',
+            ])
+            ->assertSessionHasErrors('cta_url');
+
+        // Reject body that becomes empty after stripping script tags.
+        $this->actingAs($admin)
+            ->post('/admin/mail/templates/welcome', [
+                'subject' => 'Hi',
+                'heading' => 'Hi',
+                'body' => '<script>alert(1)</script><iframe src="https://evil.example"></iframe>',
+                'cta_text' => '',
+                'cta_url' => '',
+            ])
+            ->assertSessionHasErrors('body');
+
+        // Valid body with disallowed markup, event handlers, javascript links, and Blade/PHP expressions.
+        $this->actingAs($admin)
+            ->post('/admin/mail/templates/login', [
+                'subject' => 'Login alert {{user_name}}',
+                'heading' => 'Signed in {{login_time}}',
+                'body' => '<h2>Notice</h2><p onclick="alert(1)">Hello <strong>{{user_name}}</strong>! Literal: {{ 1+1 }} @php echo 999; @endphp <?php echo "boom"; ?></p>'
+                    .'<script>alert("xss")</script><iframe src="https://evil.test"></iframe>'
+                    .'<ul><li><a href="javascript:alert(2)">Bad</a></li><li><a href="https://kokomeet.live/help" onmouseover="x()">Good</a></li></ul>',
+                'cta_text' => '',
+                'cta_url' => '',
+            ])
+            ->assertRedirect('/admin/mail?tab=templates');
+
+        $user = User::factory()->create([
+            'name' => '<script>bad()</script> {{user_email}}',
+            'email' => 'escape@example.com',
+        ]);
+        $rendered = $service->renderTemplate('login', $user)->render();
+
+        $this->assertStringContainsString('<h2>Notice</h2>', $rendered);
+        $this->assertStringContainsString('<strong>&lt;script&gt;bad()&lt;/script&gt; {{user_email}}</strong>', $rendered);
+        $this->assertStringContainsString('{{ 1+1 }}', $rendered);
+        $this->assertStringContainsString('@php echo 999; @endphp', $rendered);
+        $this->assertStringContainsString('target="_blank" rel="noopener noreferrer"', $rendered);
+        $this->assertStringNotContainsString('<script', $rendered);
+        $this->assertStringNotContainsString('<iframe', $rendered);
+        $this->assertStringNotContainsString('onclick=', $rendered);
+        $this->assertStringNotContainsString('onmouseover=', $rendered);
+        $this->assertStringNotContainsString('javascript:', $rendered);
+        $this->assertStringNotContainsString('<?php', $rendered);
+        $this->assertStringNotContainsString('boom', $rendered);
+        // Optional CTA hidden cleanly when blank.
+        $this->assertStringNotContainsString('class="km-cta"', $rendered);
+
+        // Preview returns CSP-clean JSON without exposing SMTP credentials.
+        $preview = $this->actingAs($admin)
+            ->postJson('/admin/mail/templates/login/preview', [
+                'subject' => 'Preview for {{user_name}}',
+                'heading' => 'Hi {{user_name}}',
+                'body' => '<p>Time: {{login_time}}</p><script>evil()</script>',
+                'cta_text' => 'Open',
+                'cta_url' => '/home',
+            ])
+            ->assertOk()
+            ->assertJsonStructure(['subject', 'html']);
+
+        $json = $preview->getContent();
+        $this->assertSame('Preview for Asha Patel', $preview->json('subject'));
+        $this->assertStringContainsString('email-preview.css', $preview->json('html'));
+        $this->assertStringContainsString('IST', $preview->json('html'));
+        $this->assertStringNotContainsString('<script', $preview->json('html'));
+        $this->assertStringNotContainsString('style="', $preview->json('html'));
+        $this->assertStringNotContainsString('SuperSecretSmtpPass!99', $json);
+        $this->assertStringNotContainsString('smtp.hostinger.com', $json);
+    }
+
+    public function test_invalid_stored_template_falls_back_to_default_and_custom_templates_deliver_end_to_end(): void
+    {
+        $admin = $this->makeStaff('admin');
+        $service = app(MailSettingsService::class);
+        $settings = PlatformSetting::current();
+
+        // Simulate corrupted/empty stored custom template -> falls back safely to defaults.
+        $service->saveRaw($settings, array_merge($this->baseMailPayload(), [
+            'templates' => [
+                'welcome' => [
+                    'subject' => '   ',
+                    'heading' => '',
+                    'body' => '<script>only_bad()</script>',
+                    'cta_text' => 'Go',
+                    'cta_url' => 'javascript:alert(1)',
+                ],
+            ],
+        ]));
+        $fallback = $service->getTemplate('welcome');
+        $this->assertSame(MailSettingsService::DEFAULT_WELCOME_SUBJECT, $fallback['subject']);
+        $this->assertSame(MailSettingsService::DEFAULT_WELCOME_HEADING, $fallback['heading']);
+        $this->assertSame(MailSettingsService::DEFAULT_WELCOME_BODY, $fallback['body']);
+        $this->assertSame('', $fallback['cta_url']);
+
+        // Save valid custom welcome + login templates and verify real signup + login delivery.
+        $this->actingAs($admin)->post('/admin/mail/templates/welcome', [
+            'subject' => 'Custom Welcome {{user_name}}',
+            'heading' => 'You are in, {{user_name}}',
+            'body' => '<p>Registered with <strong>{{user_email}}</strong> on {{app_name}}.</p>',
+            'cta_text' => 'Enter Lobby',
+            'cta_url' => '/home',
+        ])->assertRedirect('/admin/mail?tab=templates');
+
+        $this->actingAs($admin)->post('/admin/mail/templates/login', [
+            'subject' => 'Custom Login {{user_name}}',
+            'heading' => 'Back again',
+            'body' => '<p>Login detected at {{login_time}} for {{user_email}}.</p>',
+            'cta_text' => '',
+            'cta_url' => '',
+        ])->assertRedirect('/admin/mail?tab=templates');
+
+        auth()->logout();
+        Mail::fake();
+        $this->mockGoogle([
+            'id' => 'gid-custom-tpl-1',
+            'email' => 'custom@example.com',
+            'name' => 'Riya Sen',
+        ]);
+        $this->get('/auth/google/callback')->assertRedirect('/profile/setup');
+        Mail::assertSent(NewUserRegisteredMail::class, fn ($m) => $m->hasTo('support@kokomeet.live'));
+        Mail::assertSent(UserGreetingMail::class, function (UserGreetingMail $m) {
+            $html = $m->render();
+
+            return $m->hasTo('custom@example.com')
+                && $m->mailSubject === 'Custom Welcome Riya Sen'
+                && str_contains($html, 'You are in, Riya Sen')
+                && str_contains($html, 'Enter Lobby');
+        });
+
+        auth()->logout();
+        Mail::fake();
+        $this->mockGoogle([
+            'id' => 'gid-custom-tpl-1',
+            'email' => 'custom@example.com',
+            'name' => 'Riya Sen',
+        ]);
+        $this->get('/auth/google/callback')->assertRedirect('/profile/setup');
+        Mail::assertNotSent(NewUserRegisteredMail::class);
+        Mail::assertSent(UserGreetingMail::class, function (UserGreetingMail $m) {
+            $html = $m->render();
+
+            return $m->hasTo('custom@example.com')
+                && $m->mailSubject === 'Custom Login Riya Sen'
+                && str_contains($html, 'IST')
+                && ! str_contains($html, 'class="km-cta"');
+        });
+    }
 }

@@ -13,8 +13,10 @@ use App\Models\Report;
 use App\Models\User;
 use App\Models\VideoMatch;
 use App\Services\AdminMetrics;
+use App\Services\EmailTemplateSanitizer;
 use App\Services\MailSettingsService;
 use App\Services\SafetyService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -436,13 +438,22 @@ class PanelController extends Controller
         return back()->with('status', 'Settings saved.');
     }
 
-    public function mailSettings(MailSettingsService $mailSettings): View
+    public function mailSettings(Request $request, MailSettingsService $mailSettings): View
     {
         $mail = $mailSettings->resolved();
+        $tab = $request->query('tab') === 'templates' ? 'templates' : 'smtp';
+        $templateDefs = $mailSettings->templateDefinitions();
+        $templates = [];
+        foreach (array_keys($templateDefs) as $key) {
+            $templates[$key] = $mailSettings->getTemplate($key);
+        }
 
         return view('admin.mail', [
             'mail' => $mail,
             'decryptFailed' => (bool) ($mail['decrypt_failed'] ?? false),
+            'tab' => $tab,
+            'templateDefs' => $templateDefs,
+            'templates' => $templates,
         ]);
     }
 
@@ -489,6 +500,9 @@ class PanelController extends Controller
             'welcome_back_subject' => (string) ($existing['welcome_back_subject'] ?? MailSettingsService::DEFAULT_WELCOME_BACK_SUBJECT),
             'welcome_back_body' => (string) ($existing['welcome_back_body'] ?? MailSettingsService::DEFAULT_WELCOME_BACK_BODY),
         ];
+        if (is_array($existing['templates'] ?? null)) {
+            $newMailConfig['templates'] = $existing['templates'];
+        }
 
         $mailSettings->saveRaw($settings, $newMailConfig);
         $mailSettings->apply();
@@ -522,10 +536,10 @@ class PanelController extends Controller
             $mailSettings->apply();
             $user = $request->user();
             if ($template === 'welcome') {
-                $mail = $mailSettings->buildGreetingMail($user, (string) $cfg['welcome_subject'], (string) $cfg['welcome_body'], 'Start Video Chat', route('home'), 'Welcome to your account');
+                $mail = $mailSettings->renderTemplate('welcome', $user);
                 Mail::to($recipient)->send($mail);
             } elseif ($template === 'welcome_back') {
-                $mail = $mailSettings->buildGreetingMail($user, (string) $cfg['welcome_back_subject'], (string) $cfg['welcome_back_body'], 'Open Koko Meet', route('home'), 'Sign-in confirmation');
+                $mail = $mailSettings->renderTemplate('login', $user);
                 Mail::to($recipient)->send($mail);
             } elseif ($template === 'registration_alert') {
                 Mail::to($recipient)->send(new \App\Mail\NewUserRegisteredMail($user, 'test'));
@@ -563,6 +577,109 @@ class PanelController extends Controller
         }
 
         return back()->with('status', "Test email sent to {$recipient}.");
+    }
+
+    public function updateMailTemplate(
+        Request $request,
+        string $template,
+        MailSettingsService $mailSettings,
+        EmailTemplateSanitizer $sanitizer,
+    ): RedirectResponse {
+        $defs = $mailSettings->templateDefinitions();
+        $data = $request->validate([
+            'subject' => ['required', 'string', 'max:140'],
+            'heading' => ['required', 'string', 'max:160'],
+            'body' => ['required', 'string', 'max:8000'],
+            'cta_text' => ['nullable', 'string', 'max:60'],
+            'cta_url' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $ctaText = trim((string) ($data['cta_text'] ?? ''));
+        $ctaUrl = trim((string) ($data['cta_url'] ?? ''));
+        if ($ctaUrl !== '' && $sanitizer->sanitizeUrl($ctaUrl, true) === null) {
+            return back()->withInput()->withErrors([
+                'cta_url' => 'Enter a valid https://, http://, mailto:, or relative /path URL.',
+            ]);
+        }
+        if ($ctaText !== '' && $ctaUrl === '') {
+            return back()->withInput()->withErrors([
+                'cta_url' => 'Enter a button URL when button text is provided.',
+            ]);
+        }
+        if ($sanitizer->sanitizeHtml($data['body']) === '') {
+            return back()->withInput()->withErrors([
+                'body' => 'Email body cannot be empty after removing unsupported HTML.',
+            ]);
+        }
+
+        $settings = \App\Models\PlatformSetting::current();
+        $mailSettings->saveTemplate($settings, $template, $data);
+
+        AuditLog::write($request->user(), 'update_email_template', $settings, [
+            'template' => $template,
+        ], $request->ip());
+
+        $label = $defs[$template]['label'] ?? ucfirst($template);
+
+        return redirect()
+            ->route('admin.mail', ['tab' => 'templates'])
+            ->with('status', "{$label} template saved.");
+    }
+
+    public function resetMailTemplate(
+        Request $request,
+        string $template,
+        MailSettingsService $mailSettings,
+    ): RedirectResponse {
+        $defs = $mailSettings->templateDefinitions();
+        $settings = \App\Models\PlatformSetting::current();
+        $mailSettings->resetTemplate($settings, $template);
+
+        AuditLog::write($request->user(), 'reset_email_template', $settings, [
+            'template' => $template,
+        ], $request->ip());
+
+        $label = $defs[$template]['label'] ?? ucfirst($template);
+
+        return redirect()
+            ->route('admin.mail', ['tab' => 'templates'])
+            ->with('status', "{$label} template restored to default.");
+    }
+
+    public function previewMailTemplate(
+        Request $request,
+        string $template,
+        MailSettingsService $mailSettings,
+    ): JsonResponse {
+        $data = $request->validate([
+            'subject' => ['nullable', 'string', 'max:140'],
+            'heading' => ['nullable', 'string', 'max:160'],
+            'body' => ['nullable', 'string', 'max:8000'],
+            'cta_text' => ['nullable', 'string', 'max:60'],
+            'cta_url' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $sample = new User([
+            'name' => 'Asha Patel',
+            'email' => 'asha@example.com',
+        ]);
+
+        $mail = $mailSettings->renderTemplate($template, $sample, [
+            'subject' => (string) ($data['subject'] ?? ''),
+            'heading' => (string) ($data['heading'] ?? ''),
+            'body' => (string) ($data['body'] ?? ''),
+            'cta_text' => (string) ($data['cta_text'] ?? ''),
+            'cta_url' => (string) ($data['cta_url'] ?? ''),
+        ]);
+
+        $html = view('emails.user-greeting', array_merge($mail->content()->with, [
+            'previewCssUrl' => asset('css/email-preview.css').'?v='.filemtime(public_path('css/email-preview.css')),
+        ]))->render();
+
+        return response()->json([
+            'subject' => $mail->envelope()->subject,
+            'html' => $html,
+        ]);
     }
 
     private function auditQuery(Request $request)

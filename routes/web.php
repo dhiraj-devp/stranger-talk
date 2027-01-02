@@ -126,6 +126,15 @@ Route::middleware(['auth', 'active'])->prefix('admin')->name('admin.')->group(fu
     Route::get('/mail', [PanelController::class, 'mailSettings'])->name('mail');
     Route::post('/mail', [PanelController::class, 'updateMailSettings'])->name('mail.update');
     Route::post('/mail/test', [PanelController::class, 'sendTestMail'])->name('mail.test');
+    Route::post('/mail/templates/{template}', [PanelController::class, 'updateMailTemplate'])
+        ->whereIn('template', ['welcome', 'login'])
+        ->name('mail.templates.update');
+    Route::post('/mail/templates/{template}/reset', [PanelController::class, 'resetMailTemplate'])
+        ->whereIn('template', ['welcome', 'login'])
+        ->name('mail.templates.reset');
+    Route::post('/mail/templates/{template}/preview', [PanelController::class, 'previewMailTemplate'])
+        ->whereIn('template', ['welcome', 'login'])
+        ->name('mail.templates.preview');
     Route::get('/audit', [PanelController::class, 'audit'])->name('audit');
     Route::get('/audit/export', [PanelController::class, 'exportAudit'])->name('audit.export');
     Route::get('/health', [PanelController::class, 'health'])->name('health');
