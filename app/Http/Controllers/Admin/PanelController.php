@@ -441,20 +441,12 @@ class PanelController extends Controller
         $needsStepUp = (app()->environment('production') || config('services.google.client_id'))
             && (int) $request->session()->get('google_authenticated_at', 0) < now()->subHours(12)->getTimestamp();
 
-        $decryptFailed = false;
-        try {
-            $row = \App\Models\PlatformSetting::query()->first();
-            if ($row) {
-                $row->mail_settings;
-            }
-        } catch (\Throwable) {
-            $decryptFailed = true;
-        }
+        $mail = $mailSettings->resolved();
 
         return view('admin.mail', [
-            'mail' => $mailSettings->resolved(),
+            'mail' => $mail,
             'needsStepUp' => $needsStepUp,
-            'decryptFailed' => $decryptFailed,
+            'decryptFailed' => (bool) ($mail['decrypt_failed'] ?? false),
         ]);
     }
 
@@ -474,27 +466,11 @@ class PanelController extends Controller
             'clear_password' => ['nullable', 'boolean'],
             'from_address' => ['required', 'email', 'max:255'],
             'from_name' => ['required', 'string', 'max:120'],
-            'notify_new_registration' => ['nullable', 'boolean'],
             'notify_email' => ['required', 'email', 'max:255'],
-            'welcome_enabled' => ['nullable', 'boolean'],
-            'welcome_subject' => ['required', 'string', 'max:140'],
-            'welcome_body' => ['required', 'string', 'max:4000'],
-            'welcome_back_enabled' => ['nullable', 'boolean'],
-            'welcome_back_subject' => ['required', 'string', 'max:140'],
-            'welcome_back_body' => ['required', 'string', 'max:4000'],
         ]);
 
         $settings = \App\Models\PlatformSetting::current();
-        $existing = [];
-        try {
-            $rawExisting = $settings->mail_settings;
-            if (is_array($rawExisting)) {
-                $existing = $rawExisting;
-            }
-        } catch (\Throwable) {
-            // Previous value could not be decrypted (e.g. written with a different APP_KEY); overwrite cleanly.
-            $existing = [];
-        }
+        $existing = $mailSettings->readRaw()['data'];
 
         $password = (string) ($existing['password'] ?? '');
         if ($request->boolean('clear_password')) {
@@ -512,39 +488,25 @@ class PanelController extends Controller
             'password' => $password,
             'from_address' => trim($data['from_address']),
             'from_name' => trim($data['from_name']),
-            'notify_new_registration' => $request->boolean('notify_new_registration'),
+            'notify_new_registration' => array_key_exists('notify_new_registration', $existing) ? (bool) $existing['notify_new_registration'] : true,
             'notify_email' => trim($data['notify_email']),
-            'welcome_enabled' => $request->boolean('welcome_enabled'),
-            'welcome_subject' => trim($data['welcome_subject']),
-            'welcome_body' => trim($data['welcome_body']),
-            'welcome_back_enabled' => $request->boolean('welcome_back_enabled'),
-            'welcome_back_subject' => trim($data['welcome_back_subject']),
-            'welcome_back_body' => trim($data['welcome_back_body']),
+            'welcome_enabled' => array_key_exists('welcome_enabled', $existing) ? (bool) $existing['welcome_enabled'] : true,
+            'welcome_subject' => (string) ($existing['welcome_subject'] ?? MailSettingsService::DEFAULT_WELCOME_SUBJECT),
+            'welcome_body' => (string) ($existing['welcome_body'] ?? MailSettingsService::DEFAULT_WELCOME_BODY),
+            'welcome_back_enabled' => array_key_exists('welcome_back_enabled', $existing) ? (bool) $existing['welcome_back_enabled'] : true,
+            'welcome_back_subject' => (string) ($existing['welcome_back_subject'] ?? MailSettingsService::DEFAULT_WELCOME_BACK_SUBJECT),
+            'welcome_back_body' => (string) ($existing['welcome_back_body'] ?? MailSettingsService::DEFAULT_WELCOME_BACK_BODY),
         ];
 
-        // Bypass Eloquent's dirty-check decryption of the previous value so an APP_KEY mismatch can be overwritten cleanly.
-        DB::table('platform_settings')->where('id', $settings->id)->update([
-            'mail_settings' => Crypt::encryptString(json_encode($newMailConfig, JSON_THROW_ON_ERROR)),
-            'updated_at' => now(),
-        ]);
-
-        $settings->setRawAttributes(array_merge($settings->getAttributes(), [
-            'mail_settings' => null,
-        ]), true);
-        $settings->refresh();
-
-        $mailSettings->forgetCache();
-        $mailSettings->apply($settings);
+        $mailSettings->saveRaw($settings, $newMailConfig);
+        $mailSettings->apply();
 
         AuditLog::write($request->user(), 'update_mail_settings', $settings, [
             'mailer' => $data['mailer'],
             'host' => trim($data['host']),
             'port' => (int) $data['port'],
             'encryption' => $data['encryption'],
-            'notify_new_registration' => $request->boolean('notify_new_registration'),
             'notify_email' => trim($data['notify_email']),
-            'welcome_enabled' => $request->boolean('welcome_enabled'),
-            'welcome_back_enabled' => $request->boolean('welcome_back_enabled'),
             'password_changed' => $request->boolean('clear_password') || (($data['password'] ?? '') !== ''),
         ], $request->ip());
 
@@ -559,6 +521,9 @@ class PanelController extends Controller
             'template' => ['nullable', 'in:smtp,welcome,welcome_back,registration_alert'],
         ]);
         $recipient = trim((string) ($data['test_email'] ?: $cfg['notify_email']));
+        if (! filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+            return back()->withErrors(['test_email' => 'Enter a valid recipient email address.']);
+        }
         $template = (string) ($data['template'] ?? 'smtp');
 
         try {
@@ -581,8 +546,15 @@ class PanelController extends Controller
                 );
             }
         } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Admin test email failed.', [
+                'admin_id' => $request->user()?->id,
+                'template' => $template,
+                'error_type' => $e::class,
+                'error_code' => $e->getCode(),
+            ]);
+
             return back()->withErrors([
-                'test_email' => 'Could not send test email: '.mb_substr($e->getMessage(), 0, 200),
+                'test_email' => 'Could not send test email. Check SMTP host, port, encryption, username, and password.',
             ]);
         }
 
@@ -594,7 +566,7 @@ class PanelController extends Controller
 
         if (config('mail.default') === 'log') {
             return back()->withErrors([
-                'test_email' => 'Mailer driver is set to "Log only" — message was written to the log, NOT sent to '.$recipient.'. Switch Mailer driver to SMTP, save, and test again.',
+                'test_email' => 'Mailer driver is set to "Log only" — message was written to the log, NOT sent to '.$recipient.'. Switch Delivery mode to SMTP, save, and test again.',
             ]);
         }
 

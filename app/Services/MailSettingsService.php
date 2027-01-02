@@ -7,6 +7,8 @@ use App\Mail\UserGreetingMail;
 use App\Models\PlatformSetting;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
@@ -14,22 +16,54 @@ class MailSettingsService
 {
     public const DEFAULT_ALERT_EMAIL = 'support@kokomeet.live';
 
+    public const DEFAULT_WELCOME_SUBJECT = 'Welcome to {site_name}';
+
+    public const DEFAULT_WELCOME_BODY = "Hi {name},\n\nWelcome to {site_name}. Your account is ready.\n\nComplete your profile and start meeting new people through one-to-one browser video chat. You can leave, block, or report at any time.";
+
+    public const DEFAULT_WELCOME_BACK_SUBJECT = 'Welcome back to {site_name}';
+
+    public const DEFAULT_WELCOME_BACK_BODY = "Hi {name},\n\nWelcome back to {site_name}. You signed in at {time_ist}.\n\nIf this wasn't you, please sign out from all devices and contact support@kokomeet.live.";
+
     /**
-     * Resolved mail settings with safe Hostinger defaults (never throws if column is missing).
+     * Read and decrypt raw mail_settings column directly without triggering Eloquent's cast.
+     *
+     * @return array{data: array<string, mixed>, decrypt_failed: bool, has_raw: bool}
+     */
+    public function readRaw(): array
+    {
+        try {
+            $raw = DB::table('platform_settings')->value('mail_settings');
+        } catch (\Throwable) {
+            return ['data' => [], 'decrypt_failed' => false, 'has_raw' => false];
+        }
+
+        if ($raw === null || $raw === '') {
+            return ['data' => [], 'decrypt_failed' => false, 'has_raw' => false];
+        }
+
+        try {
+            $decrypted = Crypt::decryptString((string) $raw);
+            $decoded = json_decode($decrypted, true, 512, JSON_THROW_ON_ERROR);
+
+            if (! is_array($decoded)) {
+                return ['data' => [], 'decrypt_failed' => true, 'has_raw' => true];
+            }
+
+            return ['data' => $decoded, 'decrypt_failed' => false, 'has_raw' => true];
+        } catch (\Throwable) {
+            return ['data' => [], 'decrypt_failed' => true, 'has_raw' => true];
+        }
+    }
+
+    /**
+     * Resolved mail settings with safe Hostinger defaults (never throws on boot or decrypt errors).
      *
      * @return array<string, mixed>
      */
     public function resolved(?PlatformSetting $settings = null): array
     {
-        $stored = [];
-        try {
-            $row = $settings ?? Cache::remember('platform.settings.row', 60, fn () => PlatformSetting::query()->first());
-            if ($row && is_array($row->mail_settings)) {
-                $stored = $row->mail_settings;
-            }
-        } catch (\Throwable) {
-            $stored = [];
-        }
+        $rawState = $this->readRaw();
+        $stored = $rawState['data'];
 
         $envMailer = (string) config('mail.default', 'log');
         $envScheme = (string) (config('mail.mailers.smtp.scheme') ?? '');
@@ -40,25 +74,45 @@ class MailSettingsService
             default => $envPort === 465 ? 'ssl' : 'tls',
         };
 
+        $password = (string) ($stored['password'] ?? (string) config('mail.mailers.smtp.password'));
+
         return [
             'mailer' => (string) ($stored['mailer'] ?? ($envMailer === 'smtp' ? 'smtp' : 'log')),
             'host' => (string) ($stored['host'] ?? (config('mail.mailers.smtp.host') !== '127.0.0.1' ? config('mail.mailers.smtp.host') : 'smtp.hostinger.com')),
             'port' => (int) ($stored['port'] ?? ($envPort ?: 465)),
             'encryption' => (string) ($stored['encryption'] ?? $defaultEncryption),
             'username' => (string) ($stored['username'] ?? (string) config('mail.mailers.smtp.username')),
-            'password' => (string) ($stored['password'] ?? (string) config('mail.mailers.smtp.password')),
-            'has_password' => ! empty($stored['password']) || ! empty(config('mail.mailers.smtp.password')),
+            'password' => $password,
+            'has_password' => $password !== '',
             'from_address' => (string) ($stored['from_address'] ?? (config('mail.from.address') !== 'hello@example.com' ? config('mail.from.address') : self::DEFAULT_ALERT_EMAIL)),
             'from_name' => (string) ($stored['from_name'] ?? (config('mail.from.name') !== 'Example' ? config('mail.from.name') : 'Koko Meet')),
             'notify_new_registration' => array_key_exists('notify_new_registration', $stored) ? (bool) $stored['notify_new_registration'] : true,
             'notify_email' => (string) ($stored['notify_email'] ?? self::DEFAULT_ALERT_EMAIL),
             'welcome_enabled' => array_key_exists('welcome_enabled', $stored) ? (bool) $stored['welcome_enabled'] : true,
-            'welcome_subject' => (string) ($stored['welcome_subject'] ?? 'Welcome to {site_name}'),
-            'welcome_body' => (string) ($stored['welcome_body'] ?? "Hi {name},\n\nWelcome to {site_name}. Your account is ready.\n\nComplete your profile and start meeting new people through one-to-one browser video chat. You can leave, block, or report at any time."),
+            'welcome_subject' => (string) ($stored['welcome_subject'] ?? self::DEFAULT_WELCOME_SUBJECT),
+            'welcome_body' => (string) ($stored['welcome_body'] ?? self::DEFAULT_WELCOME_BODY),
             'welcome_back_enabled' => array_key_exists('welcome_back_enabled', $stored) ? (bool) $stored['welcome_back_enabled'] : true,
-            'welcome_back_subject' => (string) ($stored['welcome_back_subject'] ?? 'Welcome back to {site_name}'),
-            'welcome_back_body' => (string) ($stored['welcome_back_body'] ?? "Hi {name},\n\nWelcome back to {site_name}. You signed in at {time_ist}.\n\nIf this wasn't you, please sign out from all devices and contact support@kokomeet.live."),
+            'welcome_back_subject' => (string) ($stored['welcome_back_subject'] ?? self::DEFAULT_WELCOME_BACK_SUBJECT),
+            'welcome_back_body' => (string) ($stored['welcome_back_body'] ?? self::DEFAULT_WELCOME_BACK_BODY),
+            'decrypt_failed' => $rawState['decrypt_failed'],
         ];
+    }
+
+    /**
+     * Encrypt and persist mail settings via raw query so APP_KEY mismatch or corruption recovers cleanly.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function saveRaw(PlatformSetting $settings, array $data): void
+    {
+        $encrypted = Crypt::encryptString(json_encode($data, JSON_THROW_ON_ERROR));
+
+        DB::table('platform_settings')->where('id', $settings->id)->update([
+            'mail_settings' => $encrypted,
+            'updated_at' => now(),
+        ]);
+
+        $this->forgetCache();
     }
 
     /**
@@ -70,33 +124,27 @@ class MailSettingsService
             return;
         }
 
+        $rawState = $this->readRaw();
+        if (! $rawState['has_raw'] || $rawState['decrypt_failed']) {
+            if (! $force) {
+                return;
+            }
+        }
+
         $cfg = $this->resolved($settings);
-        $hasDbConfig = false;
-        try {
-            $row = $settings ?? Cache::remember('platform.settings.row', 60, fn () => PlatformSetting::query()->first());
-            $hasDbConfig = $row && is_array($row->mail_settings) && $row->mail_settings !== [];
-        } catch (\Throwable) {
-            $hasDbConfig = false;
-        }
-
-        if (! $hasDbConfig && ! $force) {
-            return;
-        }
-
         $scheme = $cfg['encryption'] === 'ssl' ? 'smtps' : 'smtp';
-        $updates = [
+
+        config([
             'mail.default' => $cfg['mailer'],
             'mail.mailers.smtp.scheme' => $scheme,
             'mail.mailers.smtp.host' => $cfg['host'],
             'mail.mailers.smtp.port' => $cfg['port'],
             'mail.mailers.smtp.username' => $cfg['username'] ?: null,
             'mail.mailers.smtp.password' => $cfg['password'] ?: null,
-            'mail.mailers.smtp.timeout' => 10,
+            'mail.mailers.smtp.timeout' => 5,
             'mail.from.address' => $cfg['from_address'],
             'mail.from.name' => $cfg['from_name'],
-        ];
-
-        config($updates);
+        ]);
 
         if (config('mail.default') === 'smtp') {
             Mail::purge('smtp');
@@ -128,7 +176,8 @@ class MailSettingsService
             Log::warning('New registration notification email failed.', [
                 'user_id' => $user->id,
                 'source' => $source,
-                'error' => mb_substr($e->getMessage(), 0, 200),
+                'error_type' => $e::class,
+                'error_code' => $e->getCode(),
             ]);
 
             return false;
@@ -197,8 +246,8 @@ class MailSettingsService
             '{time_utc}' => $now->copy()->utc()->format('Y-m-d H:i').' UTC',
         ];
 
-        $subject = str_replace(array_keys($vars), array_values($vars), $subjectTemplate);
-        $body = str_replace(array_keys($vars), array_values($vars), $bodyTemplate);
+        $subject = strtr($subjectTemplate, $vars);
+        $body = strtr($bodyTemplate, $vars);
 
         return new UserGreetingMail($user, $subject, $body, $ctaLabel, $ctaUrl, $subtitle);
     }
@@ -227,7 +276,8 @@ class MailSettingsService
             Log::warning('User greeting email failed.', [
                 'user_id' => $user->id,
                 'type' => $type,
-                'error' => mb_substr($e->getMessage(), 0, 200),
+                'error_type' => $e::class,
+                'error_code' => $e->getCode(),
             ]);
 
             return false;
